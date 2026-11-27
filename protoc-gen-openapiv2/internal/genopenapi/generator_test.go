@@ -2314,6 +2314,84 @@ func TestGenerateMergeFilesWithBodyAndPathParams(t *testing.T) {
 	}
 }
 
+func TestGenerateLegacyNamingKeepsRequestAndResponseApart(t *testing.T) {
+	t.Parallel()
+
+	// With legacy naming, the messages .x.B.C and .BC are both "BC". The
+	// request body and the response must still use two different definitions.
+	const in = `
+	file_to_generate: "x/a.proto"
+	proto_file: {
+		name: "bc.proto"
+		message_type: {
+			name: "BC"
+		}
+		options: {
+			go_package: "github.com/example/bc"
+		}
+	}
+	proto_file: {
+		name: "x/a.proto"
+		package: "x"
+		dependency: "bc.proto"
+		message_type: {
+			name: "B"
+			nested_type: {
+				name: "C"
+			}
+		}
+		service: {
+			name: "A"
+			method: {
+				name: "Y"
+				input_type: ".x.B.C"
+				output_type: ".BC"
+				options: {
+					[google.api.http]: {
+						post: "/y"
+						body: "*"
+					}
+				}
+			}
+		}
+		options: {
+			go_package: "github.com/example/x"
+		}
+	}`
+
+	var req pluginpb.CodeGeneratorRequest
+	if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+		t.Fatalf("failed to unmarshal input: %s", err)
+	}
+	resp := requireGenerate(t, &req, genopenapi.FormatJSON, false, false, false)
+
+	type schema struct {
+		Ref string `json:"$ref"`
+	}
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Parameters []struct {
+				In     string
+				Schema schema
+			}
+			Responses map[string]struct{ Schema schema }
+		}
+	}
+	if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+		t.Fatalf("failed to parse output: %s", err)
+	}
+	op := doc.Paths["/y"]["post"]
+	var bodyRef string
+	for _, p := range op.Parameters {
+		if p.In == "body" {
+			bodyRef = p.Schema.Ref
+		}
+	}
+	if respRef := op.Responses["200"].Schema.Ref; bodyRef == "" || bodyRef == respRef {
+		t.Errorf("request body schema %q, response schema %q: want two different definitions", bodyRef, respRef)
+	}
+}
+
 func TestGenerateMergeFilesUsesOpenAPIConfigurationFileOptions(t *testing.T) {
 	t.Parallel()
 
