@@ -79,6 +79,7 @@ func (*DefaultQueryParser) Parse(msg proto.Message, values url.Values, filter *u
 	// second key for a field, the way protojson refuses a duplicate field in a
 	// body, instead of letting map iteration order pick the value that survives.
 	seen := make(map[string]struct{}, len(values))
+	var one [1]string
 	for key, values := range values {
 		fieldKey, mapKey := key, ""
 		if prefix, inner, ok := splitMapKey(key); ok {
@@ -87,7 +88,7 @@ func (*DefaultQueryParser) Parse(msg proto.Message, values url.Values, filter *u
 		}
 
 		msgValue := msg.ProtoReflect()
-		fieldPath := normalizeFieldPath(msgValue, strings.Split(fieldKey, "."))
+		fieldPath := normalizeFieldPath(msgValue, splitFieldPath(fieldKey, &one))
 		if filter.HasCommonPrefix(fieldPath) || containsFilteredField(filter, fieldPath) {
 			continue
 		}
@@ -101,6 +102,16 @@ func (*DefaultQueryParser) Parse(msg proto.Message, values url.Values, filter *u
 		}
 	}
 	return nil
+}
+
+// splitFieldPath splits key at each ".". A key without a "." is returned in
+// one, which saves an allocation for the most common keys.
+func splitFieldPath(key string, one *[1]string) []string {
+	if strings.IndexByte(key, '.') < 0 {
+		one[0] = key
+		return one[:]
+	}
+	return strings.Split(key, ".")
 }
 
 // containsFilteredField reports whether fieldPath names a field that contains
@@ -135,7 +146,9 @@ func PopulateFieldFromPath(msg proto.Message, fieldPathString string, value stri
 }
 
 func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []string {
-	newFieldPath := make([]string, 0, len(fieldPath))
+	// newFieldPath stays nil while every element is already a proto name, so
+	// the common case returns fieldPath without a copy.
+	var newFieldPath []string
 	for i, fieldName := range fieldPath {
 		fields := msgValue.Descriptor().Fields()
 		fieldDesc := fields.ByTextName(fieldName)
@@ -147,7 +160,13 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 			return fieldPath
 		}
 
-		newFieldPath = append(newFieldPath, string(fieldDesc.Name()))
+		if name := string(fieldDesc.Name()); newFieldPath != nil {
+			newFieldPath = append(newFieldPath, name)
+		} else if name != fieldName {
+			newFieldPath = make([]string, i, len(fieldPath))
+			copy(newFieldPath, fieldPath)
+			newFieldPath = append(newFieldPath, name)
+		}
 
 		// If this is the last element, we're done
 		if i == len(fieldPath)-1 {
@@ -163,6 +182,9 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 		msgValue = msgValue.Get(fieldDesc).Message()
 	}
 
+	if newFieldPath == nil {
+		return fieldPath
+	}
 	return newFieldPath
 }
 
