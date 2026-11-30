@@ -300,9 +300,9 @@ func (p Pattern) matchAndEscape(components []string, verb string, unescapingMode
 	return bindings, nil
 }
 
-// MatchAndEscape examines components to determine if they match to a Pattern.
+// Match examines components to determine if they match to a Pattern.
 // It will never perform per-component unescaping (see: UnescapingModeLegacy).
-// MatchAndEscape will return an error if no Patterns matched. If successful,
+// Match will return an error if no Patterns matched. If successful,
 // the function returns a mapping from field paths to their captured values.
 //
 // Deprecated: Use MatchAndEscape.
