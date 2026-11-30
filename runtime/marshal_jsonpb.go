@@ -161,6 +161,24 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 
 			return buf.Bytes(), nil
 		}
+
+		if k := rv.Type().Elem().Kind(); k == reflect.Float32 || k == reflect.Float64 {
+			var buf bytes.Buffer
+			buf.WriteByte('[')
+			for i := 0; i < rv.Len(); i++ {
+				if i != 0 {
+					buf.WriteByte(',')
+				}
+				b, err := j.marshalNonProtoField(rv.Index(i).Interface())
+				if err != nil {
+					return nil, err
+				}
+				buf.Write(b)
+			}
+			buf.WriteByte(']')
+
+			return buf.Bytes(), nil
+		}
 	}
 
 	if rv.Kind() == reflect.Map {
@@ -176,6 +194,18 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 	}
 	if enum, ok := rv.Interface().(protoEnum); ok && !j.UseEnumNumbers {
 		return json.Marshal(enum.String())
+	}
+	if k := rv.Kind(); k == reflect.Float32 || k == reflect.Float64 {
+		// encoding/json refuses NaN and infinities, which protojson writes
+		// as these strings.
+		switch f := rv.Float(); {
+		case math.IsNaN(f):
+			return []byte(`"NaN"`), nil
+		case math.IsInf(f, 1):
+			return []byte(`"Infinity"`), nil
+		case math.IsInf(f, -1):
+			return []byte(`"-Infinity"`), nil
+		}
 	}
 	return json.Marshal(rv.Interface())
 }
