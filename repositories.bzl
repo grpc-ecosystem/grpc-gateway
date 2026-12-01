@@ -165,8 +165,8 @@ def go_repositories():
     go_repository(
         name = "org_golang_google_genproto_googleapis_api",
         importpath = "google.golang.org/genproto/googleapis/api",
-        sum = "h1:lD4lM9oIV37SbNSoRpyY088wkEzqV7g4WImc72/qiks=",
-        version = "v0.0.0-20261130183617-828f6ef09496",
+        sum = "h1:Sarq1nPxinXbamk46A/FHjQ375qcoDiTSJUhJHnabTg=",
+        version = "v0.0.0-20261201194521-28d205f37f71",
     )
     go_repository(
         name = "org_golang_google_genproto_googleapis_rpc",
