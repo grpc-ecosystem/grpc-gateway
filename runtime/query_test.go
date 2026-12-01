@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -1078,5 +1079,51 @@ func TestPopulateQueryParametersWithDuplicateMapKeys(t *testing.T) {
 		if err == nil || err.Error() != spec.wantErr {
 			t.Errorf("runtime.PopulateQueryParameters(msg, %v, nil) = %v; want %v", spec.values, err, spec.wantErr)
 		}
+	}
+}
+
+func TestPopulateQueryParametersWithDeeplyNestedField(t *testing.T) {
+	const maxDepth = 10000
+	for _, spec := range []struct {
+		depth   int
+		wantErr bool
+	}{
+		{depth: 1},
+		{depth: maxDepth},
+		{depth: maxDepth + 1, wantErr: true},
+		{depth: 100000, wantErr: true},
+	} {
+		msg := &examplepb.Proto3Message{}
+		key := strings.Repeat("nested.", spec.depth) + "string_value"
+		err := runtime.PopulateQueryParameters(msg, url.Values{key: {"x"}}, utilities.NewDoubleArray(nil))
+		if spec.wantErr {
+			if err == nil {
+				t.Errorf("runtime.PopulateQueryParameters(msg, %d nested levels, nil) = nil; want error", spec.depth)
+				continue
+			}
+			if len(err.Error()) > 200 {
+				t.Errorf("runtime.PopulateQueryParameters(msg, %d nested levels, nil) returned an error of %d bytes; want the key left out of it", spec.depth, len(err.Error()))
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("runtime.PopulateQueryParameters(msg, %d nested levels, nil) = %v; want nil", spec.depth, err)
+			continue
+		}
+		depth := 0
+		for m := msg; m.GetNested() != nil; m = m.GetNested() {
+			depth++
+		}
+		if depth != spec.depth {
+			t.Errorf("runtime.PopulateQueryParameters(msg, %d nested levels, nil) built %d nested levels", spec.depth, depth)
+		}
+	}
+}
+
+func TestPopulateFieldFromPathWithDeeplyNestedField(t *testing.T) {
+	msg := &examplepb.Proto3Message{}
+	path := strings.Repeat("nested.", 10001) + "string_value"
+	if err := runtime.PopulateFieldFromPath(msg, path, "x"); err == nil {
+		t.Errorf("runtime.PopulateFieldFromPath(msg, 10001 nested levels, \"x\") = nil; want error")
 	}
 }
