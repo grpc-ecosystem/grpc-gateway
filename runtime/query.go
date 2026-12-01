@@ -11,6 +11,7 @@ import (
 	"github.com/grpc-ecosystem/grpc-gateway/v2/utilities"
 	"google.golang.org/grpc/grpclog"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -207,6 +208,10 @@ func populateFieldValueFromPath(msgValue protoreflect.Message, fieldPath []strin
 		// Only singular message fields are allowed
 		if fieldDescriptor.Message() == nil || fieldDescriptor.Cardinality() == protoreflect.Repeated {
 			return fmt.Errorf("invalid path: %q is not a message", fieldName)
+		}
+
+		if i >= protowire.DefaultRecursionLimit {
+			return fmt.Errorf("invalid path: nested deeper than %d messages", protowire.DefaultRecursionLimit)
 		}
 
 		// Get the nested message
