@@ -72,6 +72,17 @@ func (b binding) GetBodyFieldType() (string, error) {
 	return "", errors.New("unsupported body field type")
 }
 
+// BodyFieldIsMessage reports whether the binding's body is a single message
+// field, as opposed to "*", a scalar, enum, repeated or map field.
+func (b binding) BodyFieldIsMessage() bool {
+	if b.Body == nil || len(b.Body.FieldPath) == 0 {
+		return false
+	}
+	target := b.Body.FieldPath[len(b.Body.FieldPath)-1].Target
+	return target.GetType() == descriptorpb.FieldDescriptorProto_TYPE_MESSAGE &&
+		target.GetLabel() != descriptorpb.FieldDescriptorProto_LABEL_REPEATED
+}
+
 // HasQueryParam determines if the binding needs parameters in query string.
 //
 // It sometimes returns true even though actually the binding does not need.
@@ -400,7 +411,7 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 {{- end }}
 	)
 {{- if .Body }}
-	{{- $isFieldMask := and $AllowPatchFeature (eq (.HTTPMethod) "PATCH") (.FieldMaskField) (not (eq "*" .GetBodyFieldPath)) }}
+	{{- $isFieldMask := and $AllowPatchFeature (eq (.HTTPMethod) "PATCH") (.FieldMaskField) (.BodyFieldIsMessage) }}
 	{{- if $isFieldMask }}
 	newReader, berr := utilities.IOReaderFactory(req.Body)
 	if berr != nil {
@@ -421,9 +432,15 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	proto.Merge(&protoReq, &bodyData)
-	{{- else }}
+	{{- else if .BodyFieldIsMessage }}
 	bodyData := &{{ .GetBodyFieldType }}{}
 	if err := dec.Decode(bodyData); err != nil && !errors.Is(err, io.EOF) {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	protoReq.Set{{ .GetBodyFieldStructName }}(bodyData)
+	{{- else }}
+	bodyData := protoReq.Get{{ .GetBodyFieldStructName }}()
+	if err := dec.Decode(&bodyData); err != nil && !errors.Is(err, io.EOF) {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	protoReq.Set{{ .GetBodyFieldStructName }}(bodyData)
@@ -623,7 +640,7 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 {{- end }}
 	)
 {{- if .Body }}
-	{{- $isFieldMask := and $AllowPatchFeature (eq (.HTTPMethod) "PATCH") (.FieldMaskField) (not (eq "*" .GetBodyFieldPath)) }}
+	{{- $isFieldMask := and $AllowPatchFeature (eq (.HTTPMethod) "PATCH") (.FieldMaskField) (.BodyFieldIsMessage) }}
 	{{- if $isFieldMask }}
 	newReader, berr := utilities.IOReaderFactory(req.Body)
 	if berr != nil {
@@ -644,9 +661,15 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	proto.Merge(&protoReq, &bodyData)
-	{{- else }}
+	{{- else if .BodyFieldIsMessage }}
 	bodyData := &{{ .GetBodyFieldType }}{}
 	if err := dec.Decode(bodyData); err != nil && !errors.Is(err, io.EOF) {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	protoReq.Set{{ .GetBodyFieldStructName }}(bodyData)
+	{{- else }}
+	bodyData := protoReq.Get{{ .GetBodyFieldStructName }}()
+	if err := dec.Decode(&bodyData); err != nil && !errors.Is(err, io.EOF) {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	protoReq.Set{{ .GetBodyFieldStructName }}(bodyData)
