@@ -8,7 +8,9 @@ import (
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/descriptor"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/httprule"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
@@ -665,6 +667,146 @@ func TestApplyTemplateOpaquePathParams(t *testing.T) {
 			}
 			if tc.notExpect != "" && strings.Contains(got, tc.notExpect) {
 				t.Fatalf("generated code unexpectedly contains %q: %s", tc.notExpect, got)
+			}
+		})
+	}
+}
+
+func TestApplyTemplateOpaqueNonMessageBody(t *testing.T) {
+	updateMaskDesc := &descriptorpb.FieldDescriptorProto{
+		Name:     proto.String("update_mask"),
+		Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+		Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+		TypeName: proto.String(".google.protobuf.FieldMask"),
+		Number:   proto.Int32(2),
+	}
+	stringField := &descriptorpb.FieldDescriptorProto{
+		Name:   proto.String("data"),
+		Label:  descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+		Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+		Number: proto.Int32(1),
+	}
+	repeatedField := proto.Clone(stringField).(*descriptorpb.FieldDescriptorProto)
+	repeatedField.Label = descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum()
+	repeatedMsgField := proto.Clone(repeatedField).(*descriptorpb.FieldDescriptorProto)
+	repeatedMsgField.Type = descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum()
+	repeatedMsgField.TypeName = proto.String(".example.ExampleMessage")
+	msgField := proto.Clone(repeatedMsgField).(*descriptorpb.FieldDescriptorProto)
+	msgField.Label = descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum()
+
+	tcs := map[string]struct {
+		field     *descriptorpb.FieldDescriptorProto
+		expect    []string
+		notExpect []string
+	}{
+		"string": {
+			field:     stringField,
+			expect:    []string{"bodyData := protoReq.GetData()", "dec.Decode(&bodyData)", "protoReq.SetData(bodyData)"},
+			notExpect: []string{"FieldMaskFromRequestBody"},
+		},
+		"repeated string": {
+			field:     repeatedField,
+			expect:    []string{"bodyData := protoReq.GetData()", "dec.Decode(&bodyData)", "protoReq.SetData(bodyData)"},
+			notExpect: []string{"FieldMaskFromRequestBody"},
+		},
+		"repeated message": {
+			field:     repeatedMsgField,
+			expect:    []string{"bodyData := protoReq.GetData()", "dec.Decode(&bodyData)", "protoReq.SetData(bodyData)"},
+			notExpect: []string{"bodyData := &ExampleMessage{}", "FieldMaskFromRequestBody"},
+		},
+		"message": {
+			field:     msgField,
+			expect:    []string{"bodyData := &ExampleMessage{}", "protoReq.SetData(bodyData)", "FieldMaskFromRequestBody(newReader(), protoReq.GetData())"},
+			notExpect: []string{"bodyData := protoReq.GetData()"},
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			msgdesc := &descriptorpb.DescriptorProto{
+				Name:  proto.String("ExampleMessage"),
+				Field: []*descriptorpb.FieldDescriptorProto{proto.Clone(tc.field).(*descriptorpb.FieldDescriptorProto), updateMaskDesc},
+			}
+			meth := &descriptorpb.MethodDescriptorProto{
+				Name:       proto.String("Example"),
+				InputType:  proto.String("ExampleMessage"),
+				OutputType: proto.String("ExampleMessage"),
+			}
+			svc := &descriptorpb.ServiceDescriptorProto{
+				Name:   proto.String("ExampleService"),
+				Method: []*descriptorpb.MethodDescriptorProto{meth},
+			}
+			fileDesc := &descriptorpb.FileDescriptorProto{
+				Name:        proto.String("example.proto"),
+				Package:     proto.String("example"),
+				Syntax:      proto.String("proto3"),
+				Dependency:  []string{"google/protobuf/field_mask.proto"},
+				MessageType: []*descriptorpb.DescriptorProto{msgdesc},
+				Service:     []*descriptorpb.ServiceDescriptorProto{svc},
+				Options: &descriptorpb.FileOptions{
+					GoPackage: proto.String("example.com/path/to/example/example.pb;example_pb"),
+				},
+			}
+			msg := &descriptor.Message{DescriptorProto: msgdesc}
+			bodyField := &descriptor.Field{Message: msg, FieldDescriptorProto: msgdesc.Field[0]}
+			msg.Fields = []*descriptor.Field{bodyField, {Message: msg, FieldDescriptorProto: msgdesc.Field[1]}}
+			file := descriptor.File{
+				FileDescriptorProto: fileDesc,
+				GoPkg: descriptor.GoPackage{
+					Path: "example.com/path/to/example/example.pb",
+					Name: "example_pb",
+				},
+				Messages: []*descriptor.Message{msg},
+				Services: []*descriptor.Service{
+					{
+						ServiceDescriptorProto: svc,
+						Methods: []*descriptor.Method{
+							{
+								MethodDescriptorProto: meth,
+								RequestType:           msg,
+								ResponseType:          msg,
+								Bindings: []*descriptor.Binding{
+									{
+										HTTPMethod: "PATCH",
+										Body: &descriptor.Body{FieldPath: descriptor.FieldPath{descriptor.FieldPathComponent{
+											Name:   "data",
+											Target: bodyField,
+										}}},
+									},
+								},
+							},
+						},
+					},
+				},
+			}
+
+			reg := descriptor.NewRegistry()
+			req := &pluginpb.CodeGeneratorRequest{
+				FileToGenerate: []string{"example.proto"},
+				ProtoFile:      []*descriptorpb.FileDescriptorProto{protodesc.ToFileDescriptorProto(fieldmaskpb.File_google_protobuf_field_mask_proto), fileDesc},
+			}
+			if err := reg.Load(req); err != nil {
+				t.Fatalf("registry load failed: %v", err)
+			}
+
+			got, err := applyTemplate(param{
+				File:               crossLinkFixture(&file),
+				RegisterFuncSuffix: "Handler",
+				AllowPatchFeature:  true,
+				UseOpaqueAPI:       true,
+			}, reg)
+			if err != nil {
+				t.Fatalf("applyTemplate failed: %v", err)
+			}
+			for _, want := range tc.expect {
+				if !strings.Contains(got, want) {
+					t.Errorf("generated code missing %q: %s", want, got)
+				}
+			}
+			for _, notWant := range tc.notExpect {
+				if strings.Contains(got, notWant) {
+					t.Errorf("generated code unexpectedly contains %q: %s", notWant, got)
+				}
 			}
 		})
 	}
