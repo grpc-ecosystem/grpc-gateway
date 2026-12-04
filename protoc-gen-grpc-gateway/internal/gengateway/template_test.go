@@ -1104,6 +1104,96 @@ func TestAllowPatchFeature(t *testing.T) {
 	}
 }
 
+func TestAllowPatchFeatureOneofBody(t *testing.T) {
+	bodyDesc := &descriptorpb.FieldDescriptorProto{
+		Name:       proto.String("abe"),
+		Label:      descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+		Type:       descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+		TypeName:   proto.String(".example.BodyMessage"),
+		Number:     proto.Int32(1),
+		OneofIndex: proto.Int32(0),
+	}
+	updateMaskDesc := &descriptorpb.FieldDescriptorProto{
+		Name:     proto.String("update_mask"),
+		Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+		Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+		TypeName: proto.String(".google.protobuf.FieldMask"),
+		Number:   proto.Int32(2),
+	}
+	bodyMsgDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("BodyMessage"),
+	}
+	msgdesc := &descriptorpb.DescriptorProto{
+		Name:      proto.String("ExampleMessage"),
+		Field:     []*descriptorpb.FieldDescriptorProto{bodyDesc, updateMaskDesc},
+		OneofDecl: []*descriptorpb.OneofDescriptorProto{{Name: proto.String("thing")}},
+	}
+	meth := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("Example"),
+		InputType:  proto.String("ExampleMessage"),
+		OutputType: proto.String("ExampleMessage"),
+	}
+	svc := &descriptorpb.ServiceDescriptorProto{
+		Name:   proto.String("ExampleService"),
+		Method: []*descriptorpb.MethodDescriptorProto{meth},
+	}
+	bodyMsg := &descriptor.Message{DescriptorProto: bodyMsgDesc}
+	msg := &descriptor.Message{DescriptorProto: msgdesc}
+	bodyField := &descriptor.Field{Message: msg, FieldDescriptorProto: bodyDesc}
+	msg.Fields = []*descriptor.Field{
+		bodyField,
+		{Message: msg, FieldDescriptorProto: updateMaskDesc},
+	}
+	file := descriptor.File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			Name:        proto.String("example.proto"),
+			Package:     proto.String("example"),
+			MessageType: []*descriptorpb.DescriptorProto{msgdesc, bodyMsgDesc},
+			Service:     []*descriptorpb.ServiceDescriptorProto{svc},
+		},
+		GoPkg: descriptor.GoPackage{
+			Path: "example.com/path/to/example/example.pb",
+			Name: "example_pb",
+		},
+		Messages: []*descriptor.Message{msg, bodyMsg},
+		Services: []*descriptor.Service{
+			{
+				ServiceDescriptorProto: svc,
+				Methods: []*descriptor.Method{
+					{
+						MethodDescriptorProto: meth,
+						RequestType:           msg,
+						ResponseType:          msg,
+						Bindings: []*descriptor.Binding{
+							{
+								HTTPMethod: "PATCH",
+								Body: &descriptor.Body{FieldPath: descriptor.FieldPath{descriptor.FieldPathComponent{
+									Name:   "abe",
+									Target: bodyField,
+								}}},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	got, err := applyTemplate(param{File: crossLinkFixture(&file), RegisterFuncSuffix: "Handler", AllowPatchFeature: true}, descriptor.NewRegistry())
+	if err != nil {
+		t.Fatalf("applyTemplate(%#v) failed with %v; want success", file, err)
+	}
+	// The body field is a oneof member, so the request struct has no Abe
+	// field; the field mask has to be read from the oneof wrapper the body
+	// was decoded into, in both the remote and the local handler.
+	want := "runtime.FieldMaskFromRequestBody(newReader(), protoReq.Thing.(*ExampleMessage_Abe).Abe)"
+	if n := strings.Count(got, want); n != 2 {
+		t.Errorf("applyTemplate(%#v) contains %q %d times; want 2:\n%s", file, want, n, got)
+	}
+	if notWant := "FieldMaskFromRequestBody(newReader(), protoReq.Abe)"; strings.Contains(got, notWant) {
+		t.Errorf("applyTemplate(%#v) = %s; want to not contain %s", file, got, notWant)
+	}
+}
+
 func TestIdentifierCapitalization(t *testing.T) {
 	msgdesc1 := &descriptorpb.DescriptorProto{
 		Name: proto.String("Exam_pleRequest"),
