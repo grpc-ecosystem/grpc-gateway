@@ -88,8 +88,12 @@ func (*DefaultQueryParser) Parse(msg proto.Message, values url.Values, filter *u
 		}
 
 		msgValue := msg.ProtoReflect()
-		fieldPath := normalizeFieldPath(msgValue, strings.Split(fieldKey, "."))
+		fieldPath, known := normalizeFieldPath(msgValue, strings.Split(fieldKey, "."))
 		if filter.HasCommonPrefix(fieldPath) || containsFilteredField(filter, fieldPath) {
+			continue
+		}
+		if !known {
+			grpclog.Infof("field not found in %q: %q", msgValue.Descriptor().FullName(), fieldKey)
 			continue
 		}
 		field := strings.Join(fieldPath, ".") + mapKey
@@ -135,7 +139,7 @@ func PopulateFieldFromPath(msg proto.Message, fieldPathString string, value stri
 	return populateFieldValueFromPath(msg.ProtoReflect(), fieldPath, []string{value}, false)
 }
 
-func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []string {
+func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) ([]string, bool) {
 	newFieldPath := make([]string, 0, len(fieldPath))
 	for i, fieldName := range fieldPath {
 		fields := msgValue.Descriptor().Fields()
@@ -144,8 +148,11 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 			fieldDesc = fields.ByJSONName(fieldName)
 		}
 		if fieldDesc == nil {
+			fieldDesc = fields.ByName(protoreflect.Name(fieldName))
+		}
+		if fieldDesc == nil {
 			// return initial field path values if no matching  message field was found
-			return fieldPath
+			return append(newFieldPath, fieldPath[i:]...), false
 		}
 
 		newFieldPath = append(newFieldPath, string(fieldDesc.Name()))
@@ -157,14 +164,14 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 
 		// Only singular message fields are allowed
 		if fieldDesc.Message() == nil || fieldDesc.Cardinality() == protoreflect.Repeated {
-			return fieldPath
+			return append(newFieldPath, fieldPath[i+1:]...), true
 		}
 
 		// Get the nested message
 		msgValue = msgValue.Get(fieldDesc).Message()
 	}
 
-	return newFieldPath
+	return newFieldPath, true
 }
 
 func populateFieldValueFromPath(msgValue protoreflect.Message, fieldPath []string, values []string, hasMapKey bool) error {
