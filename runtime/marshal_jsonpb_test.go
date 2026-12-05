@@ -178,6 +178,38 @@ func TestJSONPbMarshalFields(t *testing.T) {
 	}
 }
 
+func TestJSONPbMarshalNonFiniteFloatNonProto(t *testing.T) {
+	// A response_body naming a float or double field is marshaled by
+	// marshalNonProtoField rather than protojson. encoding/json cannot
+	// represent NaN or infinities, so they must be written the way protojson
+	// writes them instead of failing the whole response.
+	inf := math.Inf(1)
+	for _, spec := range []struct {
+		data interface{}
+		want string
+	}{
+		{data: math.NaN(), want: `"NaN"`},
+		{data: math.Inf(1), want: `"Infinity"`},
+		{data: math.Inf(-1), want: `"-Infinity"`},
+		{data: float32(math.Inf(1)), want: `"Infinity"`},
+		{data: &inf, want: `"Infinity"`},
+		{data: 1.5, want: `1.5`},
+		{data: []float64{1.5, math.NaN(), math.Inf(-1)}, want: `[1.5,"NaN","-Infinity"]`},
+		{data: []float32{float32(math.Inf(1))}, want: `["Infinity"]`},
+		{data: map[string]float64{"a": math.NaN()}, want: `{"a":"NaN"}`},
+	} {
+		var m runtime.JSONPb
+		buf, err := m.Marshal(spec.data)
+		if err != nil {
+			t.Errorf("m.Marshal(%v) failed with %v; want success", spec.data, err)
+			continue
+		}
+		if got := string(buf); got != spec.want {
+			t.Errorf("m.Marshal(%v) = %s; want %s", spec.data, got, spec.want)
+		}
+	}
+}
+
 func TestJSONPbUnmarshal(t *testing.T) {
 	var (
 		m   runtime.JSONPb
