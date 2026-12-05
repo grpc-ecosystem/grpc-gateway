@@ -127,6 +127,99 @@ specific headers you need, see
 A matcher that keeps the old default alongside your own rules should fall back
 to `runtime.LegacyHeaderMatcher` rather than `runtime.DefaultHeaderMatcher`.
 
+## OAuth 2.0 and JWT validation
+
+The gateway does not validate OAuth tokens or JWTs itself. It forwards the
+incoming `Authorization` header to the gRPC service as the `authorization`
+metadata key; the service is responsible for authenticating the token and
+checking its scopes. OpenAPI security schemes describe the API to documentation
+readers, but they do not enforce authentication.
+
+Validate the token in a gRPC interceptor. The following unary example shows
+where the gateway-provided value enters the service:
+
+```go
+func authUnaryInterceptor(
+	ctx context.Context,
+	req any,
+	info *grpc.UnaryServerInfo,
+	handler grpc.UnaryHandler,
+) (any, error) {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "missing metadata")
+	}
+
+	values := md.Get("authorization")
+	if len(values) != 1 || !strings.HasPrefix(values[0], "Bearer ") {
+		return nil, status.Error(codes.Unauthenticated, "missing bearer token")
+	}
+
+	// verifyToken must check the signature, issuer, audience and expiry, and
+	// return the authenticated principal and its scopes.
+	principal, err := verifyToken(strings.TrimPrefix(values[0], "Bearer "))
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, "invalid token")
+	}
+
+	ctx = context.WithValue(ctx, principalContextKey{}, principal)
+	return handler(ctx, req)
+}
+```
+
+Register the interceptor when creating the gRPC server, and add the equivalent
+stream interceptor if the service has streaming RPCs:
+
+```go
+grpcServer := grpc.NewServer(
+	grpc.UnaryInterceptor(authUnaryInterceptor),
+)
+```
+
+Authorization belongs in the service or in a second interceptor that examines
+the authenticated principal and the RPC method. Checking only that a token is
+valid does not check whether it has the scope required for that operation.
+The same metadata is available to stream interceptors through
+`metadata.FromIncomingContext`.
+
+## Mutual TLS and client identity
+
+Mutual TLS is configured on the gateway's HTTP server. Require and verify
+client certificates there, then use `runtime.WithMetadata` to pass only the
+identity that the gRPC service needs:
+
+```go
+tlsConfig := &tls.Config{
+	ClientAuth: tls.RequireAndVerifyClientCert,
+	ClientCAs:  clientCAs, // a *x509.CertPool containing trusted client CAs
+}
+
+httpServer := &http.Server{
+	Addr:      ":8443",
+	Handler:   mux,
+	TLSConfig: tlsConfig,
+}
+```
+
+```go
+mux := runtime.NewServeMux(
+	runtime.WithMetadata(func(_ context.Context, r *http.Request) metadata.MD {
+		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+			return nil
+		}
+		cert := r.TLS.PeerCertificates[0]
+		return metadata.Pairs("client-cert-subject", cert.Subject.String())
+	}),
+)
+```
+
+The gRPC service can read `client-cert-subject` with
+`metadata.FromIncomingContext` and apply its own authorization policy. The
+gateway's connection to the gRPC backend is a separate connection: the HTTP
+client's certificate is not forwarded as a TLS client certificate. Forward a
+verified identity or another explicitly selected certificate field as
+metadata instead of forwarding the certificate itself.
+
 ## See also
 
 - [Customizing your gateway](../mapping/customizing_your_gateway.md), which shows
