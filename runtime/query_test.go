@@ -475,6 +475,36 @@ func TestPopulateParameters(t *testing.T) {
 			wanterr: errors.New(`parsing field "duration_value": time: invalid duration "null"`),
 		},
 		{
+			// Durations outside the range of time.Duration, in the form
+			// protojson writes them
+			values: url.Values{
+				"durationValue": {"315576000000s"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				DurationValue: &durationpb.Duration{Seconds: 315576000000},
+			},
+		},
+		{
+			// Negative fractional durations past that range, too
+			values: url.Values{
+				"duration_value": {"-315575999999.5s"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				DurationValue: &durationpb.Duration{Seconds: -315575999999, Nanos: -500000000},
+			},
+		},
+		{
+			// Durations beyond the protobuf range are still rejected
+			values: url.Values{
+				"durationValue": {"315576000001s"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "duration_value": time: invalid duration "315576000001s"`),
+		},
+		{
 			// Don't allow setting a oneof more than once
 			values: url.Values{
 				"oneof_bool_value":   {"true"},
