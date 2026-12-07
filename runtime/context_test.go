@@ -3,6 +3,7 @@ package runtime_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -571,6 +572,46 @@ func TestAnnotateContext_PerServeMuxDefaultTimeout(t *testing.T) {
 		}()
 		runtime.NewServeMux(runtime.WithDefaultContextTimeout(-1))
 	}()
+}
+
+func TestAnnotateContext_ZeroTimeout(t *testing.T) {
+	defaultTimeout := runtime.DefaultContextTimeout
+	t.Cleanup(func() { runtime.DefaultContextTimeout = defaultTimeout })
+
+	ctx := context.Background()
+	for _, spec := range []struct {
+		name           string
+		defaultTimeout time.Duration
+		timeout        string
+	}{
+		{name: "no default", timeout: "0n"},
+		{name: "no default, seconds", timeout: "0S"},
+		{name: "with default", defaultTimeout: 10 * time.Second, timeout: "0n"},
+	} {
+		t.Run(spec.name, func(t *testing.T) {
+			runtime.DefaultContextTimeout = spec.defaultTimeout
+			request, err := http.NewRequestWithContext(ctx, "GET", "http://example.com", nil)
+			if err != nil {
+				t.Fatalf(`http.NewRequestWithContext(ctx, "GET", "http://example.com", nil) failed with %v; want success`, err)
+			}
+			request.Header.Set("Grpc-Timeout", spec.timeout)
+			for name, annotate := range map[string]func(context.Context, *runtime.ServeMux, *http.Request, string, ...runtime.AnnotateContextOption) (context.Context, error){
+				"AnnotateContext":         runtime.AnnotateContext,
+				"AnnotateIncomingContext": runtime.AnnotateIncomingContext,
+			} {
+				annotated, err := annotate(ctx, runtime.NewServeMux(), request, "/example.Example/Example")
+				if err != nil {
+					t.Fatalf("runtime.%s(ctx, %#v) failed with %v; want success", name, request, err)
+				}
+				if _, ok := annotated.Deadline(); !ok {
+					t.Errorf("runtime.%s: annotated.Deadline() = _, false; want _, true; timeout = %q", name, spec.timeout)
+				}
+				if err := annotated.Err(); !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("runtime.%s: annotated.Err() = %v; want %v; timeout = %q", name, err, context.DeadlineExceeded, spec.timeout)
+				}
+			}
+		})
+	}
 }
 
 func TestAnnotateContext_SupportsCustomAnnotators(t *testing.T) {
