@@ -83,7 +83,7 @@ And that's it! Now if you run:
 $ buf generate
 ```
 
-It should produce a `*.gw.pb.go` file.
+It should produce a `*.pb.gw.go` file.
 
 ### Using `protoc`
 
@@ -110,7 +110,43 @@ $ protoc -I ./proto \
   ./proto/helloworld/hello_world.proto
 ```
 
-This should generate a `*.gw.pb.go` file.
+This should generate a `*.pb.gw.go` file.
+
+### Using EasyP
+
+We'll need to add the gRPC-Gateway generator to `easyp.gen.yaml`:
+
+```yaml
+version: v1
+plugins:
+  - name: go
+    out: proto
+    opts:
+      paths: source_relative
+  - name: go-grpc
+    out: proto
+    opts:
+      paths: source_relative
+      require_unimplemented_servers: false
+  - name: grpc-gateway
+    out: proto
+    opts:
+      paths: source_relative
+```
+
+We'll also need to add the `googleapis` dependency. EasyP fetches it from its Git repository and pins the commit in `protobuf.lock`:
+
+```sh
+$ easyp get github.com/googleapis/googleapis
+```
+
+Now if you run:
+
+```sh
+$ easyp generate
+```
+
+It should produce a `*.pb.gw.go` file.
 
 We also need to add and serve the gRPC-Gateway mux in our `main.go` file.
 
