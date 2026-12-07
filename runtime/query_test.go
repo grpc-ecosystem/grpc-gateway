@@ -1082,6 +1082,85 @@ func TestPopulateQueryParametersWithDuplicateMapKeys(t *testing.T) {
 	}
 }
 
+func TestPopulateQueryParametersWithUnknownNestedField(t *testing.T) {
+	for _, spec := range []struct {
+		values url.Values
+		filter *utilities.DoubleArray
+		want   proto.Message
+	}{
+		{
+			values: url.Values{"unrelated.unknown": {"x"}},
+			want:   &examplepb.Proto3Message{},
+		},
+		{
+			values: url.Values{"nested.unknown": {"x"}},
+			want:   &examplepb.Proto3Message{},
+		},
+		{
+			values: url.Values{"nested_oneof_value_one.unknown": {"x"}},
+			want:   &examplepb.Proto3Message{},
+		},
+		{
+			values: url.Values{"nestedOneofValueOne.unknown": {"x"}},
+			want:   &examplepb.Proto3Message{},
+		},
+		{
+			values: url.Values{"nested.nestedOneofValueOne.unknown[key]": {"x"}},
+			want:   &examplepb.Proto3Message{},
+		},
+		{
+			values: url.Values{"nested_oneof_value_one.unknown": {"a"}, "nestedOneofValueOne.unknown": {"b"}},
+			want:   &examplepb.Proto3Message{},
+		},
+		{
+			values: url.Values{"nestedOneofValueOne.unknown": {"x"}, "nested_oneof_int32_value": {"1"}},
+			want: &examplepb.Proto3Message{
+				NestedOneofValue: &examplepb.Proto3Message_NestedOneofInt32Value{NestedOneofInt32Value: 1},
+			},
+		},
+		{
+			values: url.Values{"nestedOneofValueOne.unknown": {"x"}},
+			filter: utilities.NewDoubleArray([][]string{{"nested_oneof_value_one"}}),
+			want:   &examplepb.Proto3Message{},
+		},
+		{
+			values: url.Values{"stringValue.unknown": {"x"}},
+			filter: utilities.NewDoubleArray([][]string{{"string_value"}}),
+			want:   &examplepb.Proto3Message{},
+		},
+		{
+			values: url.Values{"nestedOneofValueOne.stringValue": {"x"}},
+			want: &examplepb.Proto3Message{
+				NestedOneofValue: &examplepb.Proto3Message_NestedOneofValueOne{
+					NestedOneofValueOne: &examplepb.Proto3Message{StringValue: "x"},
+				},
+			},
+		},
+	} {
+		if spec.filter == nil {
+			spec.filter = utilities.NewDoubleArray(nil)
+		}
+		msg := &examplepb.Proto3Message{}
+		if err := runtime.PopulateQueryParameters(msg, spec.values, spec.filter); err != nil {
+			t.Errorf("runtime.PopulateQueryParameters(msg, %v, %v) failed with %v; want success", spec.values, spec.filter, err)
+			continue
+		}
+		if diff := cmp.Diff(spec.want, msg, protocmp.Transform()); diff != "" {
+			t.Errorf("runtime.PopulateQueryParameters(msg, %v, %v): %s", spec.values, spec.filter, diff)
+		}
+	}
+
+	for _, values := range []url.Values{
+		{"stringValue.unknown": {"x"}},
+		{"nested.stringValue.unknown": {"x"}},
+	} {
+		msg := &examplepb.Proto3Message{}
+		if err := runtime.PopulateQueryParameters(msg, values, utilities.NewDoubleArray(nil)); err == nil {
+			t.Errorf("runtime.PopulateQueryParameters(msg, %v, nil) did not fail; want error", values)
+		}
+	}
+}
+
 func TestPopulateQueryParametersWithDeeplyNestedField(t *testing.T) {
 	const maxDepth = 10000
 	for _, spec := range []struct {
