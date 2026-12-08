@@ -476,7 +476,16 @@ func parseMessage(msgDescriptor protoreflect.MessageDescriptor, value string) (p
 	case "google.protobuf.Duration":
 		d, err := time.ParseDuration(value)
 		if err != nil {
-			return protoreflect.Value{}, err
+			// time.Duration only covers about +-292 years, but a Duration may
+			// span +-10000 years, and protojson (which encodes the responses)
+			// writes such values as e.g. "315576000000s". Fall back to the
+			// protojson form so those values can be sent back as well.
+			var pd durationpb.Duration
+			if protojson.Unmarshal([]byte(strconv.Quote(value)), &pd) != nil {
+				return protoreflect.Value{}, err
+			}
+			msg = &pd
+			break
 		}
 		msg = durationpb.New(d)
 	case "google.protobuf.DoubleValue":
