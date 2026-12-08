@@ -382,6 +382,12 @@ func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (pro
 			}
 			// Look for enum by number
 			if v = enum.Descriptor().Values().ByNumber(protoreflect.EnumNumber(i)); v == nil {
+				// A proto3 enum is open: numeric values unknown to this
+				// descriptor are still valid and must be preserved, the way
+				// protojson accepts them. Closed (proto2) enums reject them.
+				if !fieldDescriptor.Enum().IsClosed() {
+					return protoreflect.ValueOfEnum(protoreflect.EnumNumber(i)), nil
+				}
 				return protoreflect.Value{}, fmt.Errorf("%q is not a valid value", value)
 			}
 		}
