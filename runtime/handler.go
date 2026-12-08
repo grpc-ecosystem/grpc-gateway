@@ -171,7 +171,7 @@ func ForwardResponseMessage(ctx context.Context, mux *ServeMux, marshaler Marsha
 		w.Header().Set("Transfer-Encoding", "chunked")
 	}
 
-	var initialBody interface{} = resp
+	var initialBody any = resp
 	if rb, ok := resp.(responseBody); ok {
 		initialBody = rb.XXX_ResponseBody()
 	}
@@ -188,7 +188,7 @@ func ForwardResponseMessage(ctx context.Context, mux *ServeMux, marshaler Marsha
 		HTTPError(ctx, mux, marshaler, w, req, err)
 		return
 	}
-	var body interface{} = respRw
+	var body any = respRw
 	if rb, ok := respRw.(responseBody); ok {
 		body = rb.XXX_ResponseBody()
 	}

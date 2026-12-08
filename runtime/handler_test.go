@@ -33,7 +33,7 @@ type fakeHTTPBodyResponseWrapper struct {
 	body *httpbody.HttpBody
 }
 
-func (r fakeHTTPBodyResponseWrapper) XXX_ResponseBody() interface{} {
+func (r fakeHTTPBodyResponseWrapper) XXX_ResponseBody() any {
 	return r.body
 }
 
