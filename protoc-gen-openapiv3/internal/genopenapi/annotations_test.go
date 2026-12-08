@@ -116,3 +116,59 @@ func TestApplyDocumentOverrideUndeclaredSecurityScheme(t *testing.T) {
 		t.Errorf("error: want substring %q, got %v", want, err)
 	}
 }
+
+func TestConvertSecuritySchemes_KeyValidation(t *testing.T) {
+	t.Parallel()
+
+	scheme := &options.SecurityScheme{
+		Type:   options.SecurityScheme_TYPE_HTTP,
+		Scheme: "bearer",
+	}
+	cases := []struct {
+		name    string
+		key     string
+		wantErr string
+	}{
+		{
+			name:    "empty key",
+			key:     "",
+			wantErr: `security_schemes[""]: name may only contain letters, digits, ".", "-" and "_"`,
+		},
+		{
+			name:    "key with space",
+			key:     "bearer auth",
+			wantErr: `security_schemes["bearer auth"]: name may only contain letters, digits, ".", "-" and "_"`,
+		},
+		{
+			name:    "key with slash",
+			key:     "auth/bearer",
+			wantErr: `security_schemes["auth/bearer"]: name may only contain letters, digits, ".", "-" and "_"`,
+		},
+		{
+			name: "valid key with punctuation",
+			key:  "oauth2_v1.0-beta",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := convertSecuritySchemes(map[string]*options.SecurityScheme{tc.key: scheme})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("error: want substring %q, got %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for key %q: %v", tc.key, err)
+			}
+			s, ok := got[tc.key]
+			if !ok || s == nil {
+				t.Fatalf("expected scheme %q in output, got %v", tc.key, got)
+			}
+			if s.Type != "http" || s.Scheme != "bearer" {
+				t.Errorf("scheme %q: got {Type: %q, Scheme: %q}, want {Type: %q, Scheme: %q}", tc.key, s.Type, s.Scheme, "http", "bearer")
+			}
+		})
+	}
+}

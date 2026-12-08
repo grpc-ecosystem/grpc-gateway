@@ -444,8 +444,9 @@ func convertHeader(h *options.Header, examples map[string]*Example) (*Header, er
 }
 
 // convertSecuritySchemes converts the security schemes of a document-level
-// Components annotation. Returns an error if a scheme is missing a field the
-// OpenAPI 3.1.0 spec requires for its type.
+// Components annotation. Returns an error if a key isn't a valid OpenAPI
+// component name or a scheme is missing a field the OpenAPI 3.1.0 spec
+// requires for its type.
 func convertSecuritySchemes(schemes map[string]*options.SecurityScheme) (map[string]*SecurityScheme, error) {
 	if len(schemes) == 0 {
 		return nil, nil
@@ -453,6 +454,9 @@ func convertSecuritySchemes(schemes map[string]*options.SecurityScheme) (map[str
 	out := make(map[string]*SecurityScheme, len(schemes))
 	// Iterate in sorted order so that error messages are deterministic.
 	for _, name := range slices.Sorted(maps.Keys(schemes)) {
+		if !componentNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("security_schemes[%q]: name may only contain letters, digits, \".\", \"-\" and \"_\"", name)
+		}
 		s, err := convertSecurityScheme(schemes[name])
 		if err != nil {
 			return nil, fmt.Errorf("security_schemes[%q]: %w", name, err)
