@@ -155,12 +155,17 @@ func annotateContext(ctx context.Context, mux *ServeMux, req *http.Request, rpcM
 	if mux.defaultContextTimeout != nil {
 		timeout = *mux.defaultContextTimeout
 	}
+	hasTimeout := timeout != 0
 	if tm := req.Header.Get(metadataGrpcTimeout); tm != "" {
 		var err error
 		timeout, err = timeoutDecode(tm)
 		if err != nil {
 			return nil, nil, status.Errorf(codes.InvalidArgument, "invalid grpc-timeout: %s", tm)
 		}
+		// A zero Grpc-Timeout, such as the "0n" gRPC clients send for a
+		// deadline that has already passed, means the call has no time left,
+		// not that it has no deadline.
+		hasTimeout = true
 	}
 	// Each forwarded header contributes a key and a value, and the two X-Forwarded-* pairs the
 	// gateway derives below add two more. Sizing for that up front replaces the handful of
@@ -242,7 +247,7 @@ func annotateContext(ctx context.Context, mux *ServeMux, req *http.Request, rpcM
 		pairs = append(pairs, xForwardedForKey, strings.Join(xff, ", "))
 	}
 
-	if timeout != 0 {
+	if hasTimeout {
 		ctx, _ = context.WithTimeout(ctx, timeout)
 	}
 	md := metadata.Pairs(pairs...)
