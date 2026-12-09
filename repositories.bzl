@@ -177,8 +177,8 @@ def go_repositories():
     go_repository(
         name = "org_golang_google_grpc",
         importpath = "google.golang.org/grpc",
-        sum = "h1:BPBCfuVRQ1qvBhKDOq9uvQllMvO59rKsYhXpp7Dd8vw=",
-        version = "v1.85.0",
+        sum = "h1:Kr3YAQWURn2+s1MQ1P2VEfbUAID2sTnOByfgsilL1zg=",
+        version = "v1.85.1",
     )
     go_repository(
         name = "org_golang_google_protobuf",
