@@ -8,7 +8,7 @@ name: renovate
 jobs:
   update_repositoriesbzl:
     container:
-      image: ghcr.io/grpc-ecosystem/grpc-gateway/build-env:latest@sha256:552025b1a8bc2fbcbbc61de19b21f9b921fe83b5e642594bdfe639d9606ab259
+      image: ghcr.io/grpc-ecosystem/grpc-gateway/build-env:latest@sha256:104d80b46225ceece5f8a30c9760366acfeb3e8ee32dc5d2b12940a79c633022
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,7 +45,7 @@ jobs:
           fi
   regenerate:
     container:
-      image: ghcr.io/grpc-ecosystem/grpc-gateway/build-env:latest@sha256:552025b1a8bc2fbcbbc61de19b21f9b921fe83b5e642594bdfe639d9606ab259
+      image: ghcr.io/grpc-ecosystem/grpc-gateway/build-env:latest@sha256:104d80b46225ceece5f8a30c9760366acfeb3e8ee32dc5d2b12940a79c633022
     runs-on: ubuntu-latest
     needs:
       # Run after update_repositoriesbzl to avoid
