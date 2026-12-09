@@ -107,6 +107,11 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 	if rv.Kind() == reflect.Slice {
 		if rv.IsNil() {
 			if j.EmitUnpopulated {
+				// A bytes field is a JSON string, not a list: protojson
+				// writes an unpopulated one as "".
+				if rv.Type().Elem().Kind() == reflect.Uint8 {
+					return []byte(`""`), nil
+				}
 				return []byte("[]"), nil
 			}
 			return []byte("null"), nil
