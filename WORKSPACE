@@ -35,9 +35,9 @@ http_archive(
 # Define before rules_proto, otherwise we receive the version of com_google_protobuf from there
 http_archive(
     name = "com_google_protobuf",
-    sha256 = "7e7eaf580ec77f1a392ff1ab1013c13d3b04a6716f002f697f67f3c1113f0530",
-    strip_prefix = "protobuf-36.2",
-    urls = ["https://github.com/protocolbuffers/protobuf/archive/v36.2.tar.gz"],
+    sha256 = "4183b5142e70e8be782db7dcb63b97b6ae2e7583800d850c50d11d40ddf0f58f",
+    strip_prefix = "protobuf-37.0",
+    urls = ["https://github.com/protocolbuffers/protobuf/archive/v37.0.tar.gz"],
 )
 
 http_archive(
