@@ -278,7 +278,7 @@
   "moduleExtensions": {
     "//:non_module_deps.bzl%non_module_deps": {
       "general": {
-        "bzlTransitiveDigest": "VFPK01y/p72uTKswIqrrv/F9H3BIU++t0dkH/mtD0oc=",
+        "bzlTransitiveDigest": "wfk78GxIryswKqwVXeeiQLhrOK63FAseXYl7VuItgk0=",
         "usagesDigest": "iXvfBtzAbLvbLe9kllQpE1XGaenkPW3Qmggx56ZxOoQ=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
@@ -287,10 +287,10 @@
           "com_github_bazelbuild_buildtools": {
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
             "attributes": {
-              "sha256": "5af90068e9e8812abdc455ad04cc474470bccc8bbabc8b571e3f58a66799680f",
-              "strip_prefix": "buildtools-10.2.0",
+              "sha256": "702c430e765721c7936e60904bbd61d66a1830940caefc03b8f0df08281a50f1",
+              "strip_prefix": "buildtools-10.3.0",
               "urls": [
-                "https://github.com/bazelbuild/buildtools/archive/v10.2.0.tar.gz"
+                "https://github.com/bazelbuild/buildtools/archive/v10.3.0.tar.gz"
               ]
             }
           },

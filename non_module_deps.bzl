@@ -8,9 +8,9 @@ def _non_module_deps_impl(
     # TODO(bazelbuild/buildtools#1204): Remove when available as module.
     http_archive(
         name = "com_github_bazelbuild_buildtools",
-        sha256 = "5af90068e9e8812abdc455ad04cc474470bccc8bbabc8b571e3f58a66799680f",
-        strip_prefix = "buildtools-10.2.0",
-        urls = ["https://github.com/bazelbuild/buildtools/archive/v10.2.0.tar.gz"],
+        sha256 = "702c430e765721c7936e60904bbd61d66a1830940caefc03b8f0df08281a50f1",
+        strip_prefix = "buildtools-10.3.0",
+        urls = ["https://github.com/bazelbuild/buildtools/archive/v10.3.0.tar.gz"],
     )
     http_archive(
         name = "com_github_google_safeopen",
