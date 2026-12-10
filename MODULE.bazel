@@ -69,4 +69,5 @@ non_module_deps = use_extension(":non_module_deps.bzl", "non_module_deps")
 use_repo(
     non_module_deps,
     "com_github_bazelbuild_buildtools",
+    "com_github_tailscale_hujson",
 )

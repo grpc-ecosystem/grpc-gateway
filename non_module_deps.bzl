@@ -13,6 +13,21 @@ def _non_module_deps_impl(
         urls = ["https://github.com/bazelbuild/buildtools/archive/v10.3.0.tar.gz"],
     )
     http_archive(
+        name = "com_github_tailscale_hujson",
+        build_file_content = """load("@io_bazel_rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "hujson",
+    srcs = glob(["*.go"], exclude = ["*_test.go"]),
+    importpath = "github.com/tailscale/hujson",
+    visibility = ["//visibility:public"],
+)
+""",
+        sha256 = "01816ec78930c869382f706d55a6375febdeb5c5108e9671bd3dd28ddb5964f8",
+        strip_prefix = "hujson-ecc657c15afd43d89afe7ce64dd0ad160f23f8b4",
+        urls = ["https://github.com/tailscale/hujson/archive/ecc657c15afd43d89afe7ce64dd0ad160f23f8b4.tar.gz"],
+    )
+    http_archive(
         name = "com_github_google_safeopen",
         patch_cmds = [
             "find . -name BUILD.bazel -type f -print0 | xargs -0 sed -i 's|@go_sys//|@org_golang_x_sys//|g'",
