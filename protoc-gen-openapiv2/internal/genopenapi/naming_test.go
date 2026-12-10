@@ -8,7 +8,8 @@ func TestNaming(t *testing.T) {
 	}
 	messageNameToExpected := map[string]expectedNames{
 		".A":     {"A", "A", "A", "A"},
-		".a.B.C": {"a.B.C", "aBC", "B.C", "B.C"},
+		".a.B.C": {"a.B.C", "a.B.C", "B.C", "B.C"},
+		".a.BC":  {"a.BC", "aBC", "BC", "BC"},
 		".a.D.C": {"a.D.C", "aDC", "D.C", "D.C"},
 		".a.E.F": {"a.E.F", "aEF", "a.E.F", "a.E.F"},
 		".b.E.F": {"b.E.F", "bEF", "b.E.F", "b.E.F"},

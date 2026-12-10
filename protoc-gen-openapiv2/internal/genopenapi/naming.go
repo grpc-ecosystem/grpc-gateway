@@ -1,8 +1,10 @@
 package genopenapi
 
 import (
+	"cmp"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -119,6 +121,7 @@ func resolveNamesUniqueWithContext(messages []string, extraContext int, componen
 		return i
 	}
 
+	byName := make(map[string][]string)
 	for _, p := range messages {
 		h := hierarchy(p)
 		depth := 0
@@ -156,6 +159,24 @@ func resolveNamesUniqueWithContext(messages []string, extraContext int, componen
 			}
 		}
 		uniqueNames[p] = strings.Join(components, componentSeparator)
+		byName[uniqueNames[p]] = append(byName[uniqueNames[p]], p)
+	}
+
+	// Without a separator, different components can join to the same name:
+	// ".a.B.C" (when C is not unique) and ".a.BC" are both "aBC". The name
+	// with the fewest components keeps it, and the others use their
+	// fully-qualified name, which contains dots and so cannot equal any
+	// joined name.
+	for _, group := range byName {
+		if len(group) < 2 {
+			continue
+		}
+		slices.SortFunc(group, func(a, b string) int {
+			return cmp.Or(strings.Count(a, ".")-strings.Count(b, "."), strings.Compare(a, b))
+		})
+		for _, p := range group[1:] {
+			uniqueNames[p] = strings.TrimPrefix(p, ".")
+		}
 	}
 	return uniqueNames
 }
