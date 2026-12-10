@@ -106,12 +106,12 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 
 	if rv.Kind() == reflect.Slice {
 		if rv.IsNil() {
+			// A bytes field is not a list, so neither "[]" nor "null" fits:
+			// write nothing for an unpopulated one.
+			if rv.Type().Elem().Kind() == reflect.Uint8 {
+				return nil, nil
+			}
 			if j.EmitUnpopulated {
-				// A bytes field is not a list, so "[]" would be wrong:
-				// write nothing for an unpopulated one.
-				if rv.Type().Elem().Kind() == reflect.Uint8 {
-					return nil, nil
-				}
 				return []byte("[]"), nil
 			}
 			return []byte("null"), nil

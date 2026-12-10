@@ -210,27 +210,33 @@ func TestJSONPbMarshalNonFiniteFloatNonProto(t *testing.T) {
 	}
 }
 
-func TestJSONPbMarshalNilBytesEmitUnpopulated(t *testing.T) {
+func TestJSONPbMarshalNilBytes(t *testing.T) {
 	// A response_body naming an unset bytes field hands marshalNonProtoField a
-	// nil []byte. With EmitUnpopulated it must not be written as an empty
-	// list, which no bytes field accepts; nothing is written instead.
-	m := runtime.JSONPb{
-		MarshalOptions: protojson.MarshalOptions{EmitUnpopulated: true},
-	}
-	for _, spec := range []struct {
-		data interface{}
-		want string
-	}{
-		{data: ([]byte)(nil), want: ``},
-		{data: ([]string)(nil), want: `[]`},
-	} {
-		buf, err := m.Marshal(spec.data)
-		if err != nil {
-			t.Errorf("m.Marshal(%#v) failed with %v; want success", spec.data, err)
-			continue
+	// nil []byte. It must be written neither as an empty list (with
+	// EmitUnpopulated) nor as null: nothing is written instead.
+	for _, emit := range []bool{false, true} {
+		m := runtime.JSONPb{
+			MarshalOptions: protojson.MarshalOptions{EmitUnpopulated: emit},
 		}
-		if got := string(buf); got != spec.want {
-			t.Errorf("m.Marshal(%#v) = %q; want %q", spec.data, got, spec.want)
+		wantList := `null`
+		if emit {
+			wantList = `[]`
+		}
+		for _, spec := range []struct {
+			data interface{}
+			want string
+		}{
+			{data: ([]byte)(nil), want: ``},
+			{data: ([]string)(nil), want: wantList},
+		} {
+			buf, err := m.Marshal(spec.data)
+			if err != nil {
+				t.Errorf("EmitUnpopulated=%v: m.Marshal(%#v) failed with %v; want success", emit, spec.data, err)
+				continue
+			}
+			if got := string(buf); got != spec.want {
+				t.Errorf("EmitUnpopulated=%v: m.Marshal(%#v) = %q; want %q", emit, spec.data, got, spec.want)
+			}
 		}
 	}
 }
