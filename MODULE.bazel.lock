@@ -278,7 +278,7 @@
   "moduleExtensions": {
     "//:non_module_deps.bzl%non_module_deps": {
       "general": {
-        "bzlTransitiveDigest": "VFPK01y/p72uTKswIqrrv/F9H3BIU++t0dkH/mtD0oc=",
+        "bzlTransitiveDigest": "sDhMhxtFcRTZnbsqYigpLrwntL/kjTLqDJCNe5FutKs=",
         "usagesDigest": "iXvfBtzAbLvbLe9kllQpE1XGaenkPW3Qmggx56ZxOoQ=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
@@ -287,10 +287,21 @@
           "com_github_bazelbuild_buildtools": {
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
             "attributes": {
-              "sha256": "5af90068e9e8812abdc455ad04cc474470bccc8bbabc8b571e3f58a66799680f",
-              "strip_prefix": "buildtools-10.2.0",
+              "sha256": "702c430e765721c7936e60904bbd61d66a1830940caefc03b8f0df08281a50f1",
+              "strip_prefix": "buildtools-10.3.0",
               "urls": [
-                "https://github.com/bazelbuild/buildtools/archive/v10.2.0.tar.gz"
+                "https://github.com/bazelbuild/buildtools/archive/v10.3.0.tar.gz"
+              ]
+            }
+          },
+          "com_github_tailscale_hujson": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "build_file_content": "load(\"@io_bazel_rules_go//go:def.bzl\", \"go_library\")\n\ngo_library(\n    name = \"hujson\",\n    srcs = glob([\"*.go\"], exclude = [\"*_test.go\"]),\n    importpath = \"github.com/tailscale/hujson\",\n    visibility = [\"//visibility:public\"],\n)\n",
+              "sha256": "01816ec78930c869382f706d55a6375febdeb5c5108e9671bd3dd28ddb5964f8",
+              "strip_prefix": "hujson-ecc657c15afd43d89afe7ce64dd0ad160f23f8b4",
+              "urls": [
+                "https://github.com/tailscale/hujson/archive/ecc657c15afd43d89afe7ce64dd0ad160f23f8b4.tar.gz"
               ]
             }
           },
