@@ -210,6 +210,37 @@ func TestJSONPbMarshalNonFiniteFloatNonProto(t *testing.T) {
 	}
 }
 
+func TestJSONPbMarshalNilBytes(t *testing.T) {
+	// A response_body naming an unset bytes field hands marshalNonProtoField a
+	// nil []byte. It must be written neither as an empty list (with
+	// EmitUnpopulated) nor as null: nothing is written instead.
+	for _, emit := range []bool{false, true} {
+		m := runtime.JSONPb{
+			MarshalOptions: protojson.MarshalOptions{EmitUnpopulated: emit},
+		}
+		wantList := `null`
+		if emit {
+			wantList = `[]`
+		}
+		for _, spec := range []struct {
+			data interface{}
+			want string
+		}{
+			{data: ([]byte)(nil), want: ``},
+			{data: ([]string)(nil), want: wantList},
+		} {
+			buf, err := m.Marshal(spec.data)
+			if err != nil {
+				t.Errorf("EmitUnpopulated=%v: m.Marshal(%#v) failed with %v; want success", emit, spec.data, err)
+				continue
+			}
+			if got := string(buf); got != spec.want {
+				t.Errorf("EmitUnpopulated=%v: m.Marshal(%#v) = %q; want %q", emit, spec.data, got, spec.want)
+			}
+		}
+	}
+}
+
 func TestJSONPbUnmarshal(t *testing.T) {
 	var (
 		m   runtime.JSONPb
