@@ -298,6 +298,8 @@ func (r *Registry) load(gen *protogen.Plugin) error {
 		r.loadFile(filePath, gen.FilesByPath[filePath])
 	}
 
+	r.linkFieldMessages(gen, filePaths)
+
 	for _, filePath := range filePaths {
 		if !gen.FilesByPath[filePath].Generate {
 			continue
@@ -386,6 +388,48 @@ func (r *Registry) registerEnum(file *File, outerPath []string, enums []*descrip
 		r.enums[e.FQEN()] = e
 		if grpclog.V(1) {
 			grpclog.Infof("Register enum name: %s", e.FQEN())
+		}
+	}
+}
+
+// linkFieldMessages populates Field.FieldMessage using protogen's resolved
+// Field.Message pointers. It must be called after loadFile is called for all
+// files so that cross-file and forward message references can be linked.
+func (r *Registry) linkFieldMessages(gen *protogen.Plugin, filePaths []string) {
+	type messagePair struct {
+		msg   *Message
+		pgMsg *protogen.Message
+	}
+	pairs := make([]messagePair, 0, len(r.msgs))
+	msgsByProtogen := make(map[*protogen.Message]*Message, len(r.msgs))
+
+	var collect func(file *File, idx *int, pgMsgs []*protogen.Message)
+	collect = func(file *File, idx *int, pgMsgs []*protogen.Message) {
+		for _, pgMsg := range pgMsgs {
+			if *idx >= len(file.Messages) {
+				return
+			}
+			msg := file.Messages[*idx]
+			*idx++
+			msgsByProtogen[pgMsg] = msg
+			pairs = append(pairs, messagePair{msg: msg, pgMsg: pgMsg})
+			collect(file, idx, pgMsg.Messages)
+		}
+	}
+
+	for _, filePath := range filePaths {
+		idx := 0
+		collect(r.files[filePath], &idx, gen.FilesByPath[filePath].Messages)
+	}
+
+	for _, pair := range pairs {
+		for i, pgField := range pair.pgMsg.Fields {
+			if i >= len(pair.msg.Fields) {
+				break
+			}
+			if pgField.Message != nil {
+				pair.msg.Fields[i].FieldMessage = msgsByProtogen[pgField.Message]
+			}
 		}
 	}
 }

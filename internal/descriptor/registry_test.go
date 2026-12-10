@@ -799,6 +799,131 @@ func TestCheckDuplicateAnnotation(t *testing.T) {
 	}
 }
 
+func TestLoadPopulatesFieldMessage(t *testing.T) {
+	const src = `
+		file_to_generate: 'main.proto'
+		proto_file <
+			name: 'z_dep.proto'
+			package: 'dep'
+			syntax: 'proto3'
+			options < go_package: 'github.com/grpc-ecosystem/grpc-gateway/runtime/internal/dep' >
+			message_type <
+				name: 'Dep'
+				field <
+					name: 'id'
+					number: 1
+					label: LABEL_OPTIONAL
+					type: TYPE_STRING
+				>
+			>
+		>
+		proto_file <
+			name: 'main.proto'
+			package: 'example'
+			dependency: 'z_dep.proto'
+			options < go_package: 'github.com/grpc-ecosystem/grpc-gateway/runtime/internal/example' >
+			message_type <
+				name: 'Outer'
+				field <
+					name: 'str'
+					number: 1
+					label: LABEL_OPTIONAL
+					type: TYPE_STRING
+				>
+				field <
+					name: 'body'
+					number: 2
+					label: LABEL_OPTIONAL
+					type: TYPE_MESSAGE
+					type_name: '.example.Body'
+				>
+				field <
+					name: 'dep'
+					number: 3
+					label: LABEL_OPTIONAL
+					type: TYPE_MESSAGE
+					type_name: '.dep.Dep'
+				>
+				field <
+					name: 'untyped'
+					number: 4
+					label: LABEL_OPTIONAL
+					type_name: '.example.Body'
+				>
+			>
+			message_type <
+				name: 'Body'
+				field <
+					name: 'name'
+					number: 1
+					label: LABEL_OPTIONAL
+					type: TYPE_STRING
+				>
+			>
+			service <
+				name: 'ExampleService'
+				method <
+					name: 'Create'
+					input_type: '.example.Outer'
+					output_type: '.example.Body'
+					options <
+						[google.api.http] <
+							post: '/v1/example'
+							body: 'body'
+						>
+					>
+				>
+			>
+		>
+	`
+	var req pluginpb.CodeGeneratorRequest
+	if err := prototext.Unmarshal([]byte(src), &req); err != nil {
+		t.Fatalf("prototext.Unmarshal() failed with %v; want success", err)
+	}
+	reg := NewRegistry()
+	if err := reg.Load(&req); err != nil {
+		t.Fatalf("reg.Load() failed with %v; want success", err)
+	}
+
+	mustLookup := func(fqmn string) *Message {
+		t.Helper()
+		m, err := reg.LookupMsg("", fqmn)
+		if err != nil {
+			t.Fatalf("reg.LookupMsg(%q, %q) failed with %v", "", fqmn, err)
+		}
+		return m
+	}
+
+	outer := mustLookup(".example.Outer")
+	body := mustLookup(".example.Body")
+	dep := mustLookup(".dep.Dep")
+
+	wantFields := map[string]*Message{
+		"str":     nil,
+		"body":    body,
+		"dep":     dep,
+		"untyped": body,
+	}
+	for _, f := range outer.Fields {
+		want, ok := wantFields[f.GetName()]
+		if !ok {
+			t.Fatalf("unexpected field %q on Outer", f.GetName())
+		}
+		if f.FieldMessage != want {
+			t.Errorf("Outer.%s.FieldMessage = %v; want %v", f.GetName(), f.FieldMessage, want)
+		}
+	}
+
+	file, err := reg.LookupFile("main.proto")
+	if err != nil {
+		t.Fatalf("reg.LookupFile(%q) failed with %v", "main.proto", err)
+	}
+	bodyTarget := file.Services[0].Methods[0].Bindings[0].Body.FieldPath[0].Target
+	if got := bodyTarget.FieldMessage; got != body {
+		t.Errorf("Body.FieldPath[0].Target.FieldMessage = %v; want %v", got, body)
+	}
+}
+
 func assertStringSlice(t *testing.T, message string, got, want []string) {
 	if len(got) != len(want) {
 		t.Errorf("%s = %#v len(%d); want %#v len(%d)", message, got, len(got), want, len(want))
