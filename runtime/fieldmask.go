@@ -66,8 +66,10 @@ func FieldMaskFromRequestBody(r io.Reader, msg proto.Message) (*field_mask.Field
 				}
 
 				if isProtobufAnyMessage(fd.Message()) && !fd.IsList() {
-					vm, _ := v.(map[string]interface{})
-					if _, hasTypeField := vm["@type"]; !hasTypeField {
+					// null clears the field and {} sets an empty Any; protojson
+					// accepts both without an @type, so only reject other values.
+					vm, isObject := v.(map[string]interface{})
+					if _, hasTypeField := vm["@type"]; !hasTypeField && v != nil && (!isObject || len(vm) > 0) {
 						return nil, fmt.Errorf("could not find field @type in %q in message %q", k, item.msg.Descriptor().FullName())
 					}
 					newPath := string(fd.FullName().Name())

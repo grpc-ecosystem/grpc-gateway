@@ -201,6 +201,24 @@ func TestFieldMaskFromRequestBody(t *testing.T) {
 			input:    `{"a_bit_of_everything":{"anytype":{"@type": "xx.xx/examplepb.NestedOuter", "one":{"two":{"three":{"a":true, "b":false}}}}}}`,
 			expected: newFieldMask("a_bit_of_everything.anytype"),
 		},
+		{
+			name:     "null protobuf-any",
+			msg:      &examplepb.ABitOfEverything{},
+			input:    `{"anytype": null}`,
+			expected: newFieldMask("anytype"),
+		},
+		{
+			name:     "empty protobuf-any",
+			msg:      &examplepb.ABitOfEverything{},
+			input:    `{"anytype": {}}`,
+			expected: newFieldMask("anytype"),
+		},
+		{
+			name:     "nested null protobuf-any",
+			msg:      &examplepb.UpdateMessage{},
+			input:    `{"a_bit_of_everything":{"anytype": null}}`,
+			expected: newFieldMask("a_bit_of_everything.anytype"),
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			actual, err := FieldMaskFromRequestBody(bytes.NewReader([]byte(tc.input)), tc.msg)
@@ -292,8 +310,8 @@ func TestFieldMaskErrors(t *testing.T) {
 			expectedErr: errors.New("JSON structure did not match request type"),
 		},
 		{
-			name:        "null under protobuf-any",
-			input:       `{"anytype": null}`,
+			name:        "object without @type under protobuf-any",
+			input:       `{"anytype": {"one": "x"}}`,
 			expectedErr: errors.New(`could not find field @type in "anytype" in message "grpc.gateway.runtime.internal.examplepb.ABitOfEverything"`),
 		},
 		{
