@@ -1450,11 +1450,18 @@ func partsToRegexpMap(parts []string) map[string]string {
 		}
 		if submatch := canRegexp.FindStringSubmatch(part); len(submatch) > 2 {
 			if strings.HasPrefix(submatch[2], "=") { // this part matches the standard and should be made into a regular expression
-				// assume the string's characters other than "**" and "*" are literals (not necessarily a good assumption 100% of the times, but it will support most use cases)
-				regex := submatch[2][1:]
-				regex = strings.ReplaceAll(regex, "**", ".+")   // ** implies any character including "/"
-				regex = strings.ReplaceAll(regex, "*", "[^/]+") // * implies any character except "/"
-				regExps[submatch[1]] = regex
+				segments := strings.Split(submatch[2][1:], "/")
+				for i, segment := range segments {
+					switch segment {
+					case "**": // ** implies any character including "/"
+						segments[i] = ".+"
+					case "*": // * implies any character except "/"
+						segments[i] = "[^/]+"
+					default: // literal segments may contain regexp metacharacters such as "." or "("
+						segments[i] = regexp.QuoteMeta(segment)
+					}
+				}
+				regExps[submatch[1]] = strings.Join(segments, "/")
 			}
 		}
 	}

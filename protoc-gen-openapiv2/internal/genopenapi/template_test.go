@@ -5607,6 +5607,8 @@ func TestFQMNToRegexpMap(t *testing.T) {
 			"test2": "divisions/[^/]+",
 		}},
 		{"/v1/{name=projects/*/topics/*}:delete", map[string]string{"name": "projects/[^/]+/topics/[^/]+"}},
+		{"/v1/{name=apis/v1.0/*}", map[string]string{"name": `apis/v1\.0/[^/]+`}},
+		{"/v1/{name=a+b/(c)/$d/**}", map[string]string{"name": `a\+b/\(c\)/\$d/.+`}},
 	}
 	reg := descriptor.NewRegistry()
 	for _, data := range tests {
