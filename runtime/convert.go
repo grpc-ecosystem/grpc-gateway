@@ -120,9 +120,148 @@ func Float32Slice(val, sep string) ([]float32, error) {
 	return values, nil
 }
 
+// parseInt parses a signed integer the way the proto3 JSON mapping does.
+// strconv.ParseInt accepts only digits, but proto3 JSON accepts any JSON number
+// that denotes an integer, so in a request body "1e2", "1.0e2" and "5.0" mean
+// 100, 100 and 5. Accept those from a query or path parameter too, so a value
+// bound from a URL can't differ from the same value sent in the body. A value
+// that is not integral ("2.1"), not a JSON number ("0x5", "1_0") or out of
+// range for bitSize is still rejected.
+func parseInt(val string, bitSize int) (int64, error) {
+	i, err := strconv.ParseInt(val, 10, bitSize)
+	if err == nil {
+		return i, nil
+	}
+	num, ok := jsonNumberToIntString(val)
+	if !ok {
+		// Report the plain-digits error, which names the value the caller gave.
+		return 0, err
+	}
+	return strconv.ParseInt(num, 10, bitSize)
+}
+
+// parseUint parses an unsigned integer the way the proto3 JSON mapping does.
+// See parseInt; in addition, proto3 JSON accepts negative zero ("-0") for an
+// unsigned field, which strconv.ParseUint does not.
+func parseUint(val string, bitSize int) (uint64, error) {
+	u, err := strconv.ParseUint(val, 10, bitSize)
+	if err == nil {
+		return u, nil
+	}
+	num, ok := jsonNumberToIntString(val)
+	if !ok {
+		return 0, err
+	}
+	return strconv.ParseUint(num, 10, bitSize)
+}
+
+// jsonNumberToIntString rewrites a JSON number that denotes an integer into
+// plain decimal digits, so that strconv.ParseInt and strconv.ParseUint can
+// read it. It reports false if val is not a JSON number (RFC 7159 section 6)
+// or does not denote an integer.
+//
+// The rewrite is done on the digits rather than by way of float64 so that
+// values above 2^53, where a float64 has no spare precision, are exact: a
+// value out of range for the field has to fail rather than round into range.
+func jsonNumberToIntString(val string) (string, bool) {
+	s := val
+	neg := strings.HasPrefix(s, "-")
+	if neg {
+		s = s[1:]
+	}
+
+	// Integer part: a single zero, or a non-zero digit followed by any digits.
+	// A leading zero contributes no digits to the result.
+	var intp string
+	switch {
+	case s == "":
+		return "", false
+	case s[0] == '0':
+		s = s[1:]
+	case '1' <= s[0] && s[0] <= '9':
+		rest, n := scanDigits(s)
+		intp, s = s[:n], rest
+	default:
+		return "", false
+	}
+
+	// Optional fraction: a point followed by at least one digit. Trailing
+	// zeroes in the fraction don't make the value non-integral ("5.0" is 5).
+	var frac string
+	if strings.HasPrefix(s, ".") {
+		rest, n := scanDigits(s[1:])
+		if n == 0 {
+			return "", false
+		}
+		frac, s = strings.TrimRight(s[1:1+n], "0"), rest
+	}
+
+	// Optional exponent: an e or E, an optional sign and at least one digit.
+	// ParseInt enforces that it is digits only and consumes the whole tail.
+	var exp int
+	if s != "" && (s[0] == 'e' || s[0] == 'E') {
+		e, err := strconv.ParseInt(s[1:], 10, 32)
+		if err != nil {
+			return "", false
+		}
+		exp, s = int(e), ""
+	}
+	if s != "" {
+		return "", false
+	}
+
+	// Zero, however it is spelled: "0", "-0", "0.0", "0e9".
+	if intp == "" && frac == "" {
+		return "0", true
+	}
+
+	var num string
+	if exp >= 0 {
+		// Shift the fraction digits into the integer part, padding with zeroes.
+		if len(frac) > exp {
+			return "", false // More fraction digits than the exponent absorbs.
+		}
+		// Keep the result short enough to be worth handing to strconv at all.
+		const maxDigits = 20 // The largest uint64 has 20 decimal digits.
+		if len(intp)+exp > maxDigits {
+			return "", false
+		}
+		num = intp + frac + strings.Repeat("0", exp-len(frac))
+	} else {
+		if frac != "" {
+			return "", false // Both a fraction and a negative exponent.
+		}
+		// Shift digits out of the integer part. The value is only an integer if
+		// every digit shifted past the point is a zero.
+		point := len(intp) + exp
+		if point < 0 {
+			return "", false
+		}
+		if strings.TrimRight(intp[point:], "0") != "" {
+			return "", false // A non-zero digit would be shifted away.
+		}
+		num = intp[:point]
+	}
+
+	if neg {
+		return "-" + num, true
+	}
+	return num, true
+}
+
+// scanDigits returns s with any leading decimal digits removed, along with the
+// number of digits removed.
+func scanDigits(s string) (string, int) {
+	i := 0
+	for i < len(s) && '0' <= s[i] && s[i] <= '9' {
+		i++
+	}
+	return s[i:], i
+}
+
 // Int64 converts the given string representation of an integer into int64.
 func Int64(val string) (int64, error) {
-	return strconv.ParseInt(val, 10, 64)
+	return parseInt(val, 64)
 }
 
 // Int64Slice converts 'val' where individual integers are separated by
@@ -142,7 +281,7 @@ func Int64Slice(val, sep string) ([]int64, error) {
 
 // Int32 converts the given string representation of an integer into int32.
 func Int32(val string) (int32, error) {
-	i, err := strconv.ParseInt(val, 10, 32)
+	i, err := parseInt(val, 32)
 	if err != nil {
 		return 0, err
 	}
@@ -166,7 +305,7 @@ func Int32Slice(val, sep string) ([]int32, error) {
 
 // Uint64 converts the given string representation of an integer into uint64.
 func Uint64(val string) (uint64, error) {
-	return strconv.ParseUint(val, 10, 64)
+	return parseUint(val, 64)
 }
 
 // Uint64Slice converts 'val' where individual integers are separated by
@@ -186,7 +325,7 @@ func Uint64Slice(val, sep string) ([]uint64, error) {
 
 // Uint32 converts the given string representation of an integer into uint32.
 func Uint32(val string) (uint32, error) {
-	i, err := strconv.ParseUint(val, 10, 32)
+	i, err := parseUint(val, 32)
 	if err != nil {
 		return 0, err
 	}
