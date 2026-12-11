@@ -700,6 +700,40 @@ func TestOutgoingHeaderMatcherWithContentLength(t *testing.T) {
 	}
 }
 
+func TestForwardResponseTrailerNegotiation(t *testing.T) {
+	t.Parallel()
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{
+		TrailerMD: metadata.Pairs("foo", "bar"),
+	})
+	mux := runtime.NewServeMux()
+	for _, tc := range []struct {
+		name string
+		te   []string
+		want string
+	}{
+		{"second field line", []string{"gzip", "Trailers"}, "bar"},
+		{"mixed list", []string{"gzip,\tTRAILERS , deflate"}, "bar"},
+		{"different coding", []string{"x-trailers"}, ""},
+		{"parameter value", []string{"gzip;name=trailers"}, ""},
+		{"quoted commas", []string{`gzip;name="a,trailers,b"`}, ""},
+		{"after escaped quote", []string{`gzip;name="a\",b", trailers`}, "bar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, value := range tc.te {
+				req.Header.Add("TE", value)
+			}
+			rec := httptest.NewRecorder()
+			runtime.ForwardResponseMessage(ctx, mux, &runtime.JSONPb{}, rec, req, &pb.SimpleMessage{})
+			res := rec.Result()
+			defer res.Body.Close()
+			if got := res.Trailer.Get("Grpc-Trailer-Foo"); got != tc.want {
+				t.Errorf("TE %q: got trailer %q, want %q", tc.te, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestOutgoingTrailerMatcher(t *testing.T) {
 	t.Parallel()
 	msg := &pb.SimpleMessage{Id: "foo"}
