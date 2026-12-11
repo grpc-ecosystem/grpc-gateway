@@ -141,7 +141,9 @@
             "schema": {
               "type": "object",
               "properties": {
-                "result": {},
+                "result": {
+                  "type": "string"
+                },
                 "error": {
                   "$ref": "#/definitions/googleRpcStatus"
                 }
