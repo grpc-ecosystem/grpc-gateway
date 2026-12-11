@@ -1689,6 +1689,72 @@ func TestMessageToQueryParametersWellKnownTypes(t *testing.T) {
 	}
 }
 
+func TestMessageToQueryParametersPatchWithoutBody(t *testing.T) {
+	reg := descriptor.NewRegistry()
+	reg.SetAllowPatchFeature(true)
+	err := reg.Load(&pluginpb.CodeGeneratorRequest{
+		ProtoFile: []*descriptorpb.FileDescriptorProto{
+			{
+				SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+				Name:           proto.String("google/well_known.proto"),
+				Package:        proto.String("google.protobuf"),
+				MessageType: []*descriptorpb.DescriptorProto{
+					protodesc.ToDescriptorProto((&field_mask.FieldMask{}).ProtoReflect().Descriptor()),
+				},
+				Options: &descriptorpb.FileOptions{
+					GoPackage: proto.String("google/well_known"),
+				},
+			},
+			{
+				SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+				Name:           proto.String("acme/example.proto"),
+				Package:        proto.String("example"),
+				Dependency:     []string{"google/well_known.proto"},
+				MessageType: []*descriptorpb.DescriptorProto{
+					{
+						Name: proto.String("ExampleMessage"),
+						Field: []*descriptorpb.FieldDescriptorProto{
+							{
+								Name:     proto.String("update_mask"),
+								Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+								TypeName: proto.String(".google.protobuf.FieldMask"),
+								Number:   proto.Int32(1),
+							},
+						},
+					},
+				},
+				Options: &descriptorpb.FileOptions{
+					GoPackage: proto.String("acme/example"),
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to load CodeGeneratorRequest: %v", err)
+	}
+
+	message, err := reg.LookupMsg("", ".example.ExampleMessage")
+	if err != nil {
+		t.Fatalf("failed to lookup message: %s", err)
+	}
+	// Without a body, update_mask can only be set from the query string.
+	params, err := messageToQueryParameters(message, reg, []descriptor.Parameter{}, nil, "PATCH")
+	if err != nil {
+		t.Fatalf("failed to convert message to query parameters: %s", err)
+	}
+	want := []openapiParameterObject{
+		{
+			Name:     "update_mask",
+			In:       "query",
+			Required: false,
+			Type:     "string",
+		},
+	}
+	if !reflect.DeepEqual(params, want) {
+		t.Errorf("expected %v, got %v", want, params)
+	}
+}
+
 func TestMessageToQueryParametersWithRequiredField(t *testing.T) {
 	type test struct {
 		MsgDescs []*descriptorpb.DescriptorProto
