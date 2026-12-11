@@ -544,6 +544,50 @@ func TestPopulateParameters(t *testing.T) {
 			wanterr: errors.New("too many values for field \"uint64_value\": 1, 2"),
 		},
 		{
+			// Bind the JSON number forms of an integer that protojson accepts in
+			// a request body: an exponent, a fraction the exponent absorbs, a
+			// trailing zero fraction, and negative zero for an unsigned field.
+			values: url.Values{
+				"int32_value":           {"1e2"},
+				"int64_value":           {"5.0"},
+				"uint32_value":          {"-0"},
+				"uint64_value":          {"1.5e1"},
+				"enum_value":            {"1e0"},
+				"wrapper_int32_value":   {"1E2"},
+				"wrapper_u_int64_value": {"1230e-1"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				Int32Value:         100,
+				Int64Value:         5,
+				Uint32Value:        0,
+				Uint64Value:        15,
+				EnumValue:          examplepb.EnumValue_Y,
+				WrapperInt32Value:  wrapperspb.Int32(100),
+				WrapperUInt64Value: wrapperspb.UInt64(123),
+			},
+		},
+		{
+			// A JSON number that is not integral is still rejected, for all that
+			// an exponent form now binds.
+			values: url.Values{
+				"int32_value": {"2.1"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "int32_value": strconv.ParseInt: parsing "2.1": invalid syntax`),
+		},
+		{
+			// An exponent form out of range for the field is rejected rather
+			// than rounded into range through a float64.
+			values: url.Values{
+				"int32_value": {"2.147483648e9"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "int32_value": strconv.ParseInt: parsing "2147483648": value out of range`),
+		},
+		{
 			// Error when dereferencing a list of messages
 			values: url.Values{
 				"repeated_message.value": {"1"},
