@@ -190,7 +190,7 @@ func messageToQueryParameters(message *descriptor.Message, reg *descriptor.Regis
 		if !isVisible(getFieldVisibilityOption(field), reg) {
 			continue
 		}
-		if reg.GetAllowPatchFeature() && field.GetTypeName() == ".google.protobuf.FieldMask" && field.GetName() == "update_mask" && httpMethod == "PATCH" && len(body.FieldPath) != 0 {
+		if reg.GetAllowPatchFeature() && field.GetTypeName() == ".google.protobuf.FieldMask" && field.GetName() == "update_mask" && httpMethod == "PATCH" && body != nil && len(body.FieldPath) != 0 {
 			continue
 		}
 
