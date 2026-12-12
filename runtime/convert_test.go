@@ -255,6 +255,95 @@ func TestConvertFloat32Slice(t *testing.T) {
 	}
 }
 
+// Float query and path parameters must accept exactly the spellings the proto3
+// JSON mapping accepts, so that a value bound from a URL can't differ from the
+// same value sent in the request body.
+func TestConvertFloatJSONNumberSyntax(t *testing.T) {
+	specs := []struct {
+		name    string
+		input   string
+		output  float64
+		wantNaN bool
+		wanterr bool
+	}{
+		// Accepted: JSON numbers, plus the three exact non-finite spellings.
+		{name: "integer", input: "5", output: 5},
+		{name: "zero", input: "0", output: 0},
+		{name: "negative zero", input: "-0", output: 0},
+		{name: "decimal", input: "1.5", output: 1.5},
+		{name: "negative decimal", input: "-1.5", output: -1.5},
+		{name: "zero before the point", input: "0.5", output: 0.5},
+		{name: "exponent", input: "1e2", output: 100},
+		{name: "capital exponent", input: "1E2", output: 100},
+		{name: "explicitly signed exponent", input: "1e+2", output: 100},
+		{name: "negative exponent", input: "25e-2", output: 0.25},
+		{name: "infinity", input: "Infinity", output: math.Inf(1)},
+		{name: "negative infinity", input: "-Infinity", output: math.Inf(-1)},
+		{name: "not a number", input: "NaN", wantNaN: true},
+
+		// Rejected: everything strconv.ParseFloat accepts that protojson does not.
+		{name: "leading plus not accepted", input: "+1.5", wanterr: true},
+		{name: "plus zero not accepted", input: "+0", wanterr: true},
+		{name: "leading point not accepted", input: ".5", wanterr: true},
+		{name: "trailing point not accepted", input: "5.", wanterr: true},
+		{name: "trailing point after one not accepted", input: "1.", wanterr: true},
+		{name: "leading zeroes not accepted", input: "01", wanterr: true},
+		{name: "negative leading zeroes not accepted", input: "-01", wanterr: true},
+		{name: "hex not accepted", input: "0x1p4", wanterr: true},
+		{name: "underscores not accepted", input: "1_0", wanterr: true},
+		{name: "alternate infinity spelling not accepted", input: "Inf", wanterr: true},
+		{name: "signed infinity not accepted", input: "+Infinity", wanterr: true},
+		{name: "lowercase infinity not accepted", input: "infinity", wanterr: true},
+		{name: "lowercase nan not accepted", input: "nan", wanterr: true},
+		{name: "empty string not accepted", input: "", wanterr: true},
+		{name: "bare minus not accepted", input: "-", wanterr: true},
+		{name: "bare exponent not accepted", input: "1e", wanterr: true},
+		{name: "exponent without digits not accepted", input: "1e+", wanterr: true},
+		{name: "trailing characters not accepted", input: "1e2.0", wanterr: true},
+		{name: "out of range not accepted", input: "1e400", wanterr: true},
+	}
+
+	// Every float entry point goes through the same parser, so hold them all to
+	// the same table. The outputs above are exact in both float32 and float64.
+	parsers := []struct {
+		name  string
+		parse func(string) (float64, error)
+	}{
+		{name: "Float64", parse: runtime.Float64},
+		{name: "Float32", parse: func(s string) (float64, error) {
+			v, err := runtime.Float32(s)
+			return float64(v), err
+		}},
+		{name: "DoubleValue", parse: func(s string) (float64, error) {
+			v, err := runtime.DoubleValue(s)
+			return v.GetValue(), err
+		}},
+		{name: "FloatValue", parse: func(s string) (float64, error) {
+			v, err := runtime.FloatValue(s)
+			return float64(v.GetValue()), err
+		}},
+	}
+
+	for _, spec := range specs {
+		for _, parser := range parsers {
+			t.Run(parser.name+"/"+spec.name, func(t *testing.T) {
+				got, err := parser.parse(spec.input)
+				switch {
+				case err != nil && !spec.wanterr:
+					t.Errorf("got error %v, want nil", err)
+				case err == nil && spec.wanterr:
+					t.Errorf("got %v, want an error", got)
+				case spec.wanterr:
+				case spec.wantNaN && !math.IsNaN(got):
+					t.Errorf("got %v, want NaN", got)
+				case !spec.wantNaN && got != spec.output:
+					t.Errorf("got %v, want %v", got, spec.output)
+				}
+			})
+		}
+	}
+}
+
 func TestConvertInt64Slice(t *testing.T) {
 	specs := []struct {
 		name    string

@@ -591,6 +591,55 @@ func TestPopulateParameters(t *testing.T) {
 			wanterr: errors.New(`parsing field "float_value": invalid syntax "Inf"`),
 		},
 		{
+			// Reject a leading plus; proto3 JSON requires a JSON number, which
+			// allows only a leading minus.
+			values: url.Values{
+				"double_value": {"+1.5"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "double_value": invalid syntax "+1.5"`),
+		},
+		{
+			// Reject a bare leading point; a JSON number needs an integer part.
+			values: url.Values{
+				"double_value": {".5"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "double_value": invalid syntax ".5"`),
+		},
+		{
+			// Reject a trailing point; a JSON number needs at least one digit
+			// after the point.
+			values: url.Values{
+				"float_value": {"5."},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "float_value": invalid syntax "5."`),
+		},
+		{
+			// Reject leading zeroes; a JSON number's integer part is either a
+			// single zero or starts with a non-zero digit.
+			values: url.Values{
+				"double_value": {"01"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "double_value": invalid syntax "01"`),
+		},
+		{
+			// A plain JSON number still binds, exponent and all.
+			values: url.Values{
+				"double_value": {"-1.5e2"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				DoubleValue: -150,
+			},
+		},
+		{
 			// Reject the map syntax on a repeated field instead of binding the
 			// bracket content as an extra element (["a"], not ["0", "a"]).
 			values: url.Values{
