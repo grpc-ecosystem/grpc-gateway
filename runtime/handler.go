@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -122,7 +123,7 @@ func handleForwardResponseServerMetadata(w http.ResponseWriter, mux *ServeMux, m
 	for k, vs := range md.HeaderMD {
 		if h, ok := mux.outgoingHeaderMatcher(k); ok {
 			for _, v := range vs {
-				w.Header().Add(h, v)
+				w.Header().Add(h, encodeMetadataHeaderValue(k, v))
 			}
 		}
 	}
@@ -140,10 +141,20 @@ func handleForwardResponseTrailer(w http.ResponseWriter, mux *ServeMux, md Serve
 	for k, vs := range md.TrailerMD {
 		if h, ok := mux.outgoingTrailerMatcher(k); ok {
 			for _, v := range vs {
-				w.Header().Add(h, v)
+				w.Header().Add(h, encodeMetadataHeaderValue(k, v))
 			}
 		}
 	}
+}
+
+// encodeMetadataHeaderValue converts the value of the gRPC metadata key into an
+// HTTP header value. gRPC hands over "-bin" values already decoded, and arbitrary
+// bytes cannot be written into a header, so they are base64 encoded again.
+func encodeMetadataHeaderValue(key, value string) string {
+	if strings.HasSuffix(strings.ToLower(key), "-bin") {
+		return base64.StdEncoding.EncodeToString([]byte(value))
+	}
+	return value
 }
 
 // responseBody interface contains method for getting field for marshaling to the response body
