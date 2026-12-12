@@ -1996,19 +1996,19 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 				}
 				if meth.GetServerStreaming() {
 					desc += "(streaming responses)"
-					responseSchema.Type = "object"
 					swgRef, _ := fullyQualifiedNameToOpenAPIName(meth.ResponseType.FQMN(), reg)
-					responseSchema.Title = "Stream result of " + swgRef
 
 					props := openapiSchemaObjectProperties{
 						keyVal{
-							Key: "result",
-							Value: openapiSchemaObject{
-								schemaCore: schemaCore{
-									Ref: responseSchema.Ref,
-								},
-							},
+							Key:   "result",
+							Value: responseSchema,
 						},
+					}
+					responseSchema = openapiSchemaObject{
+						schemaCore: schemaCore{
+							Type: "object",
+						},
+						Title: "Stream result of " + swgRef,
 					}
 					if !reg.GetDisableDefaultErrors() {
 						statusDef, hasStatus := fullyQualifiedNameToOpenAPIName(".google.rpc.Status", reg)
@@ -2035,7 +2035,6 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					}
 
 					responseSchema.Properties = &props
-					responseSchema.Ref = ""
 				}
 
 				operationObject := &openapiOperationObject{

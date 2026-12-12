@@ -83,7 +83,10 @@
             "schema": {
               "type": "object",
               "properties": {
-                "result": {},
+                "result": {
+                  "type": "object",
+                  "properties": {}
+                },
                 "error": {
                   "$ref": "#/definitions/googleRpcStatus"
                 }
@@ -112,7 +115,10 @@
             "schema": {
               "type": "object",
               "properties": {
-                "result": {},
+                "result": {
+                  "type": "object",
+                  "properties": {}
+                },
                 "error": {
                   "$ref": "#/definitions/googleRpcStatus"
                 }
