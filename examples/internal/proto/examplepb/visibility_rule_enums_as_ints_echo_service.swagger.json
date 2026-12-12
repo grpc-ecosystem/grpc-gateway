@@ -115,8 +115,7 @@
             "type": "integer",
             "enum": [
               1
-            ],
-            "default": 0
+            ]
           }
         ],
         "tags": [
@@ -140,8 +139,7 @@
       "format": "int32",
       "enum": [
         1
-      ],
-      "default": 0
+      ]
     },
     "examplepbVisibilityRuleEmbedded": {
       "type": "object",
