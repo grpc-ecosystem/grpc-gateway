@@ -2959,3 +2959,198 @@ proto_file: {
 	}
 	assertJSONEqual(t, doc.Tags, []byte(`[{"name": "PublicService"}]`))
 }
+
+func TestGenerate_ComponentLinks(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/component_links.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Components struct {
+			Links     json.RawMessage `json:"links"`
+			Responses json.RawMessage `json:"responses"`
+		} `json:"components"`
+		Paths map[string]map[string]struct {
+			Responses json.RawMessage `json:"responses"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	// Declared links are emitted even when nothing uses them.
+	assertJSONEqual(t, doc.Components.Links, []byte(`{
+		"GetUserById": {
+			"operationId": "UserService_GetUser",
+			"parameters": {"id": "$response.body#/id"},
+			"description": "The `+"`id`"+` in the response can be used to fetch the user."
+		},
+		"RenameUser": {
+			"operationId": "UserService_CreateUser",
+			"requestBody": "$response.body"
+		}
+	}`))
+	assertJSONEqual(t, doc.Components.Responses, []byte(`{
+		"UserCreated": {
+			"description": "The user was created.",
+			"links": {"GetUser": {"$ref": "#/components/links/GetUserById"}}
+		}
+	}`))
+	assertJSONEqual(t, doc.Paths["/v1/users"]["post"].Responses, []byte(`{
+		"default": {
+			"description": "An unexpected error response.",
+			"content": {"application/json": {"schema": {"$ref": "#/components/schemas/google.rpc.Status"}}}
+		},
+		"200": {
+			"description": "The new user.",
+			"content": {"application/json": {"schema": {"$ref": "#/components/schemas/lnk.v1.User"}}},
+			"links": {
+				"DeleteUser": {
+					"operationId": "UserService_DeleteUser",
+					"parameters": {"path.id": "$response.body#/id"}
+				},
+				"GetUser": {"$ref": "#/components/links/GetUserById"}
+			}
+		},
+		"201": {"$ref": "#/components/responses/UserCreated"}
+	}`))
+}
+
+func TestGenerate_LinkToUnknownOperation(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		mutate  func(doc *options.Document, op *options.Operation)
+		wantErr string
+	}{
+		{
+			name: "component link",
+			mutate: func(doc *options.Document, _ *options.Operation) {
+				doc.Components.Links["GetUserById"].OperationId = "UserService_Missing"
+			},
+			wantErr: `openapiv3 document components: links["GetUserById"]: operation_id "UserService_Missing" doesn't name an operation of this document`,
+		},
+		{
+			name: "response link",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Responses["200"].Links["DeleteUser"].OperationId = "UserService_Missing"
+			},
+			wantErr: `openapiv3 operation UserService.CreateUser: responses["200"].links["DeleteUser"]: operation_id "UserService_Missing" doesn't name an operation of this document`,
+		},
+		{
+			name: "component response link",
+			mutate: func(doc *options.Document, _ *options.Operation) {
+				doc.Components.Responses["UserCreated"].Links["GetUser"] = &options.Link{OperationId: "UserService_Missing"}
+			},
+			wantErr: `openapiv3 document components: responses["UserCreated"].links["GetUser"]: operation_id "UserService_Missing" doesn't name an operation of this document`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := loadRequest(t, "testdata/component_links.prototext")
+			file := req.GetProtoFile()[0]
+			doc := proto.GetExtension(file.GetOptions(), options.E_Openapiv3Document).(*options.Document)
+			op := proto.GetExtension(file.GetService()[0].GetMethod()[0].GetOptions(), options.E_Openapiv3Operation).(*options.Operation)
+			tc.mutate(doc, op)
+			gotErr := runGeneratorExpectError(t, req)
+			if !strings.Contains(gotErr, tc.wantErr) {
+				t.Errorf("error: want substring %q, got %q", tc.wantErr, gotErr)
+			}
+		})
+	}
+}
+
+func TestConvertResponseLinks_Errors(t *testing.T) {
+	t.Parallel()
+
+	components := map[string]*Link{
+		"GetUserById": {OperationID: "UserService_GetUser"},
+	}
+	cases := []struct {
+		name    string
+		links   map[string]*options.Link
+		wantErr string
+	}{
+		{
+			name:    "invalid name",
+			links:   map[string]*options.Link{"get user": {OperationId: "UserService_GetUser"}},
+			wantErr: `responses["200"].links["get user"]: name may only contain letters, digits`,
+		},
+		{
+			name:    "missing operation_id",
+			links:   map[string]*options.Link{"GetUser": {Description: "x"}},
+			wantErr: `responses["200"].links["GetUser"]: operation_id is required`,
+		},
+		{
+			name: "empty parameter name",
+			links: map[string]*options.Link{"GetUser": {
+				OperationId: "UserService_GetUser",
+				Parameters:  map[string]string{"": "$response.body#/id"},
+			}},
+			wantErr: `responses["200"].links["GetUser"].parameters: parameter name is empty`,
+		},
+		{
+			name:    "ref combined with other fields",
+			links:   map[string]*options.Link{"GetUser": {Ref: "GetUserById", Description: "x"}},
+			wantErr: `responses["200"].links["GetUser"]: ref "GetUserById" can't be combined with other fields`,
+		},
+		{
+			name:    "undeclared ref",
+			links:   map[string]*options.Link{"GetUser": {Ref: "Missing"}},
+			wantErr: `responses["200"].links["GetUser"]: references undeclared component link "Missing"; add it to openapiv3_document.components.links`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := convertResponseLinks(`responses["200"]`, tc.links, components)
+			if err == nil {
+				t.Fatalf("want error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error: want substring %q, got %q", tc.wantErr, err.Error())
+			}
+		})
+	}
+}
+
+func TestConvertComponentLinks_Errors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		links   map[string]*options.Link
+		wantErr string
+	}{
+		{
+			name:    "invalid name",
+			links:   map[string]*options.Link{"get/user": {OperationId: "UserService_GetUser"}},
+			wantErr: `links["get/user"]: name may only contain letters, digits`,
+		},
+		{
+			name:    "ref",
+			links:   map[string]*options.Link{"GetUser": {Ref: "Other"}},
+			wantErr: `links["GetUser"]: ref is not allowed on a component link`,
+		},
+		{
+			name:    "missing operation_id",
+			links:   map[string]*options.Link{"GetUser": {RequestBody: "$response.body"}},
+			wantErr: `links["GetUser"]: operation_id is required`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := convertComponentLinks(tc.links)
+			if err == nil {
+				t.Fatalf("want error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error: want substring %q, got %q", tc.wantErr, err.Error())
+			}
+		})
+	}
+}

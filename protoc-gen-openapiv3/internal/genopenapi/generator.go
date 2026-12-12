@@ -54,6 +54,7 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 	if hasDoc {
 		// Component responses and request bodies name proto messages, so they're built once the
 		// schema builder exists and before any operation can reference them.
+		b.linkScope = "openapiv3 document components"
 		responses, err := buildComponentResponses(b, d.GetComponents().GetResponses())
 		if err != nil {
 			return nil, false, fmt.Errorf("openapiv3 document components: %w", err)
@@ -164,6 +165,10 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 			return nil, false, fmt.Errorf("openapiv3: operation %q references undeclared tag %q; add it to openapiv3_document.tags",
 				ref.operationID, ref.tag)
 		}
+	}
+
+	if err := checkLinkTargets(doc, b.linkTargets, seenOpIDs); err != nil {
+		return nil, false, err
 	}
 
 	if doc.Paths.Len() == 0 {

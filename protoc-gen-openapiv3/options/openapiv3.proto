@@ -95,6 +95,12 @@ message Components {
   //
   // See: https://spec.openapis.org/oas/v3.1.0#componentsExamples
   map<string, Example> examples = 6;
+  // Links that responses can reference by name with `Response.links.ref`,
+  // keyed by component name. Names may only use letters, digits, ".", "-"
+  // and "_". An entry can't itself be a reference.
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#componentsLinks
+  map<string, Link> links = 7;
 }
 
 // Info mirrors the fields of the OpenAPI 3.1.0 Info object that users most
@@ -358,6 +364,43 @@ message Response {
   //
   // See: https://spec.openapis.org/oas/v3.1.0#responseHeaders
   map<string, Header> headers = 4;
+  // Operations a client can call next using values from this response,
+  // keyed by a short link name. Names may only use letters, digits, ".",
+  // "-" and "_".
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#responseLinks
+  map<string, Link> links = 5;
+}
+
+// Link describes an operation a client can call next using values from a
+// response. Either set ref, or name the target with `operation_id`, not
+// both.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#link-object
+message Link {
+  // The operationId of the target operation. It must be an operation of
+  // the same document. Required unless `ref` is set.
+  string operation_id = 1;
+  // Values to pass to the target operation's parameters, keyed by parameter
+  // name. A name may be qualified with its location, as in "path.id", when
+  // the same name is used in several locations. Values are runtime
+  // expressions such as "$response.body#/id", or constants, and are written
+  // to the document as given.
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#runtime-expressions
+  map<string, string> parameters = 2;
+  // A runtime expression or constant to use as the target operation's
+  // request body.
+  string request_body = 3;
+  // A description of the link. CommonMark syntax MAY be used for rich text
+  // representation.
+  string description = 4;
+  // Name of an entry in `openapiv3_document.components.links`. The link is
+  // rendered as a `$ref` to that entry. When set, the other fields must be
+  // empty.
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#reference-object
+  string ref = 5;
 }
 
 // Header describes a single response header. It's a Parameter without

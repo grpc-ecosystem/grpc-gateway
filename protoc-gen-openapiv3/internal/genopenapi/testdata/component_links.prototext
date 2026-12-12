@@ -1,0 +1,138 @@
+file_to_generate: "lnk/v1/lnk.proto"
+proto_file: {
+  name: "lnk/v1/lnk.proto"
+  package: "lnk.v1"
+  message_type: {
+    name: "CreateUserRequest"
+    field: {
+      name: "name"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "name"
+    }
+  }
+  message_type: {
+    name: "GetUserRequest"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+  }
+  message_type: {
+    name: "User"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+  }
+  service: {
+    name: "UserService"
+    method: {
+      name: "CreateUser"
+      input_type: ".lnk.v1.CreateUserRequest"
+      output_type: ".lnk.v1.User"
+      options: {
+        [google.api.http]: {
+          post: "/v1/users"
+          body: "*"
+        }
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation]: {
+          responses: {
+            key: "200"
+            value: {
+              description: "The new user."
+              messages: "lnk.v1.User"
+              links: {
+                key: "GetUser"
+                value: {
+                  ref: "GetUserById"
+                }
+              }
+              links: {
+                key: "DeleteUser"
+                value: {
+                  operation_id: "UserService_DeleteUser"
+                  parameters: {
+                    key: "path.id"
+                    value: "$response.body#/id"
+                  }
+                }
+              }
+            }
+          }
+          responses: {
+            key: "201"
+            value: {
+              ref: "UserCreated"
+            }
+          }
+        }
+      }
+    }
+    method: {
+      name: "GetUser"
+      input_type: ".lnk.v1.GetUserRequest"
+      output_type: ".lnk.v1.User"
+      options: {
+        [google.api.http]: {
+          get: "/v1/users/{id}"
+        }
+      }
+    }
+    method: {
+      name: "DeleteUser"
+      input_type: ".lnk.v1.GetUserRequest"
+      output_type: ".lnk.v1.User"
+      options: {
+        [google.api.http]: {
+          delete: "/v1/users/{id}"
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "github.com/example/lnk/v1;lnkv1"
+    [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_document]: {
+      components: {
+        links: {
+          key: "GetUserById"
+          value: {
+            operation_id: "UserService_GetUser"
+            parameters: {
+              key: "id"
+              value: "$response.body#/id"
+            }
+            description: "The `id` in the response can be used to fetch the user."
+          }
+        }
+        links: {
+          key: "RenameUser"
+          value: {
+            operation_id: "UserService_CreateUser"
+            request_body: "$response.body"
+          }
+        }
+        responses: {
+          key: "UserCreated"
+          value: {
+            description: "The user was created."
+            links: {
+              key: "GetUser"
+              value: {
+                ref: "GetUserById"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  syntax: "proto3"
+}

@@ -643,6 +643,48 @@ rpc GetFoo(GetFooRequest) returns (Foo) {
 }
 ```
 
+A response can also have `links` to operations a client can call next with
+values from it, keyed by a short link name. A link names its target with
+`operation_id`, which must be the operationId of an operation in the same
+document (the generated `<Service>_<Method>` or one set with
+`openapiv3_operation.operation_id`). `parameters` maps the target's
+parameter names to runtime expressions such as `$response.body#/id`, and
+`request_body` sets its body the same way. Values are written as given, so
+they aren't checked against the target's parameters. Links used by many
+responses can be declared under `openapiv3_document.components.links` and
+referenced with `ref`, which becomes a `$ref: '#/components/links/<name>'`.
+
+```protobuf
+option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_document) = {
+  components: {
+    links: {
+      key: "GetUserById"
+      value: {
+        operation_id: "UserService_GetUser"
+        parameters: {key: "id", value: "$response.body#/id"}
+      }
+    }
+  }
+};
+
+rpc CreateUser(CreateUserRequest) returns (User) {
+  option (google.api.http) = {post: "/v1/users", body: "*"};
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+    responses: {
+      key: "200"
+      value: {
+        description: "The new user."
+        messages: "example.v1.User"
+        links: {
+          key: "GetUser"
+          value: {ref: "GetUserById"}
+        }
+      }
+    }
+  };
+}
+```
+
 ### Server streaming
 
 For server-streaming RPCs, the `grpc-gateway` runtime writes one JSON object
