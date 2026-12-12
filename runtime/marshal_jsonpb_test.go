@@ -765,6 +765,20 @@ var (
 			data: (*examplepb.NumericEnum)(proto.Int32(int32(examplepb.NumericEnum_ONE))),
 			json: `"ONE"`,
 		},
+		// Like protojson, a value of an open enum that has no name is written
+		// as its number.
+		{
+			data: examplepb.NumericEnum(5),
+			json: `5`,
+		},
+		{
+			data: []examplepb.NumericEnum{examplepb.NumericEnum_ONE, 5},
+			json: `["ONE",5]`,
+		},
+		{
+			data: map[string]examplepb.NumericEnum{"foo": 5},
+			json: `{"foo":5}`,
+		},
 
 		{
 			data: map[string]int32{
