@@ -46,12 +46,13 @@ func BoolSlice(val, sep string) ([]bool, error) {
 }
 
 // parseFloat parses a floating point value the way the proto3 JSON mapping
-// does: a decimal number, or the exact strings "Infinity", "-Infinity" and
-// "NaN". strconv.ParseFloat additionally accepts hexadecimal floats ("0x1p4"),
-// underscore digit separators ("1_000") and alternate infinity/NaN spellings
-// ("Inf", "nan", "infinity"), none of which protojson (and so the request body
-// and backend) accept. Reject those so a value bound from a query or path
-// parameter can't differ from the same value sent in the body.
+// does: a JSON number, or the exact strings "Infinity", "-Infinity" and "NaN".
+// strconv.ParseFloat additionally accepts hexadecimal floats ("0x1p4"),
+// underscore digit separators ("1_000"), a leading plus ("+1.5"), leading
+// zeroes ("01"), bare-point forms (".5" and "5.") and alternate infinity/NaN
+// spellings ("Inf", "nan", "infinity"), none of which protojson (and so the
+// request body and backend) accept. Reject those so a value bound from a query
+// or path parameter can't differ from the same value sent in the body.
 func parseFloat(val string, bitSize int) (float64, error) {
 	switch val {
 	case "Infinity":
@@ -61,19 +62,64 @@ func parseFloat(val string, bitSize int) (float64, error) {
 	case "NaN":
 		return math.NaN(), nil
 	}
-	if strings.ContainsAny(val, "xX_") {
+	if !isJSONNumber(val) {
 		return 0, fmt.Errorf("invalid syntax %q", val)
 	}
-	f, err := strconv.ParseFloat(val, bitSize)
-	if err != nil {
-		return 0, err
+	// A JSON number is always a valid Go float literal, so ParseFloat only
+	// fails here when the value is out of range for bitSize.
+	return strconv.ParseFloat(val, bitSize)
+}
+
+// isJSONNumber reports whether val is a JSON number as defined by RFC 7159
+// section 6: an optional minus sign, an integer part that is either a single
+// zero or a non-zero digit followed by any digits, an optional fraction of a
+// point and at least one digit, and an optional exponent.
+func isJSONNumber(val string) bool {
+	s := strings.TrimPrefix(val, "-")
+
+	// Integer part: a single zero, or a non-zero digit followed by any digits.
+	switch {
+	case s == "":
+		return false
+	case s[0] == '0':
+		s = s[1:]
+	case '1' <= s[0] && s[0] <= '9':
+		s, _ = scanDigits(s)
+	default:
+		return false
 	}
-	// ParseFloat only yields Inf/NaN without an error for the alternate
-	// spellings handled above; overflow returns a range error instead.
-	if math.IsInf(f, 0) || math.IsNaN(f) {
-		return 0, fmt.Errorf("invalid syntax %q", val)
+
+	// Optional fraction: a point followed by at least one digit.
+	if strings.HasPrefix(s, ".") {
+		var n int
+		if s, n = scanDigits(s[1:]); n == 0 {
+			return false
+		}
 	}
-	return f, nil
+
+	// Optional exponent: an e or E, an optional sign and at least one digit.
+	if s != "" && (s[0] == 'e' || s[0] == 'E') {
+		s = s[1:]
+		if s != "" && (s[0] == '+' || s[0] == '-') {
+			s = s[1:]
+		}
+		var n int
+		if s, n = scanDigits(s); n == 0 {
+			return false
+		}
+	}
+
+	return s == ""
+}
+
+// scanDigits returns s with any leading decimal digits removed, along with the
+// number of digits removed.
+func scanDigits(s string) (string, int) {
+	i := 0
+	for i < len(s) && '0' <= s[i] && s[i] <= '9' {
+		i++
+	}
+	return s[i:], i
 }
 
 // Float64 converts the given string representation into representation of a floating point number into float64.
