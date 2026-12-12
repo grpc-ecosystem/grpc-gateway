@@ -2,8 +2,8 @@ github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c h1:pxW6RcqyfI9/k
 github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
-golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152 h1:LXXejFFrndIFdGFpyE3oSRhrBGM+A9g8HC3Vdw61Kq4=
-golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152/go.mod h1:yQNWZSf4gBbOR5JnOhNe004XISHw2NlzKE9YD4krasM=
+golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f h1:9XInO3BHJ9xLpOXYWKRPBYig5uAZhDldXvhC9HDAWoY=
+golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f/go.mod h1:yQNWZSf4gBbOR5JnOhNe004XISHw2NlzKE9YD4krasM=
 golang.org/x/exp/typeparams v0.0.0-20231108232855-2478ac86f678 h1:1P7xPZEwZMoBoz0Yze5Nx2/4pxj6nw9ZqHWXqP0iRgQ=
 golang.org/x/exp/typeparams v0.0.0-20231108232855-2478ac86f678/go.mod h1:AbB0pIl9nAr9wVwH+Z2ZpaocVmF5I4GyWCDIsVjR0bk=
 golang.org/x/mod v0.44.0 h1:hg0fDBZ88WVX4qybWUskhnZCKlW/QT+FsC6RL0a8DhQ=
