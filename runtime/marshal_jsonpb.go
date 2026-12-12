@@ -151,10 +151,10 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 					}
 				}
 				var err error
-				if j.UseEnumNumbers {
-					_, err = buf.WriteString(strconv.FormatInt(rv.Index(i).Int(), 10))
+				if name, ok := enumName(rv.Index(i)); ok && !j.UseEnumNumbers {
+					_, err = buf.WriteString("\"" + name + "\"")
 				} else {
-					_, err = buf.WriteString("\"" + rv.Index(i).Interface().(protoEnum).String() + "\"")
+					_, err = buf.WriteString(strconv.FormatInt(rv.Index(i).Int(), 10))
 				}
 				if err != nil {
 					return nil, err
@@ -197,8 +197,10 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 		}
 		return json.Marshal(m)
 	}
-	if enum, ok := rv.Interface().(protoEnum); ok && !j.UseEnumNumbers {
-		return json.Marshal(enum.String())
+	if _, ok := rv.Interface().(protoEnum); ok && !j.UseEnumNumbers {
+		if name, ok := enumName(rv); ok {
+			return json.Marshal(name)
+		}
 	}
 	if k := rv.Kind(); k == reflect.Float32 || k == reflect.Float64 {
 		// encoding/json refuses NaN and infinities, which protojson writes
@@ -511,6 +513,20 @@ type protoEnum interface {
 }
 
 var typeProtoEnum = reflect.TypeFor[protoEnum]()
+
+// enumName returns the name of the enum value rv. Like protojson, it reports
+// false for a value of an open enum that has no name, which is written as its
+// number instead: its String method would return the number as a name.
+func enumName(rv reflect.Value) (string, bool) {
+	if e, ok := rv.Interface().(protoreflect.Enum); ok {
+		ev := e.Descriptor().Values().ByNumber(e.Number())
+		if ev == nil {
+			return "", false
+		}
+		return string(ev.Name()), true
+	}
+	return rv.Interface().(protoEnum).String(), true
+}
 
 var typeProtoMessage = reflect.TypeFor[proto.Message]()
 
