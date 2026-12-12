@@ -14979,3 +14979,60 @@ func TestUpdateSwaggerObjectFromJSONSchemaZeroMinMax(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderEnumerationsAsDefinitionHiddenZeroValue(t *testing.T) {
+	internalOption := &descriptorpb.EnumValueOptions{}
+	proto.SetExtension(internalOption, visibility.E_ValueVisibility, &visibility.VisibilityRule{Restriction: "INTERNAL"})
+	enumDesc := &descriptorpb.EnumDescriptorProto{
+		Name: proto.String("Kind"),
+		Value: []*descriptorpb.EnumValueDescriptorProto{
+			{Name: proto.String("KIND_UNSPECIFIED"), Number: proto.Int32(0), Options: internalOption},
+			{Name: proto.String("KIND_A"), Number: proto.Int32(1)},
+		},
+	}
+	fileDesc := &descriptorpb.FileDescriptorProto{
+		SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+		Name:           proto.String("example.proto"),
+		Package:        proto.String("example"),
+		EnumType:       []*descriptorpb.EnumDescriptorProto{enumDesc},
+		Options: &descriptorpb.FileOptions{
+			GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+		},
+	}
+
+	for _, enumsAsInts := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enumsAsInts=%v", enumsAsInts), func(t *testing.T) {
+			reg := descriptor.NewRegistry()
+			reg.SetEnumsAsInts(enumsAsInts)
+			if err := reg.Load(&pluginpb.CodeGeneratorRequest{
+				ProtoFile: []*descriptorpb.FileDescriptorProto{fileDesc},
+			}); err != nil {
+				t.Fatalf("failed to load code generator request: %v", err)
+			}
+			enum, err := reg.LookupEnum("", ".example.Kind")
+			if err != nil {
+				t.Fatalf("failed to look up enum: %v", err)
+			}
+
+			defs := openapiDefinitionsObject{}
+			renderEnumerationsAsDefinition(enumMap{enum.FQEN(): enum}, defs, reg, refMap{})
+			schema, ok := defs["Kind"]
+			if !ok {
+				t.Fatalf("definition Kind not rendered, got %v", defs)
+			}
+
+			// The zero value is hidden, so it is not one of the listed values
+			// and must not be given as the default either.
+			var want interface{} = []string{"KIND_A"}
+			if enumsAsInts {
+				want = []int{1}
+			}
+			if !reflect.DeepEqual(schema.Enum, want) {
+				t.Errorf("enum: got %v, want %v", schema.Enum, want)
+			}
+			if schema.Default != nil {
+				t.Errorf("default: got %v, want none", schema.Default)
+			}
+		})
+	}
+}
