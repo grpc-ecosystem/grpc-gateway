@@ -2129,6 +2129,12 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					}
 					if opts.OperationId != "" {
 						operationObject.OperationID = opts.OperationId
+						if bIdx != 0 {
+							// The annotation applies to every binding of the method, so
+							// suffix additional bindings like the default ID to keep
+							// the OperationID unique.
+							operationObject.OperationID += strconv.Itoa(bIdx + 1)
+						}
 					}
 					if opts.Security != nil {
 						newSecurity := []openapiSecurityRequirementObject{}

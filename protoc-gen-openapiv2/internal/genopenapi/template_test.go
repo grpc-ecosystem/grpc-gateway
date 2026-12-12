@@ -2780,6 +2780,100 @@ func TestApplyTemplateOverrideWithOperation(t *testing.T) {
 	})
 }
 
+func TestApplyTemplateOperationIDWithAdditionalBindings(t *testing.T) {
+	msgdesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("ExampleMessage"),
+	}
+	meth := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("Example"),
+		InputType:  proto.String("ExampleMessage"),
+		OutputType: proto.String("ExampleMessage"),
+		Options:    &descriptorpb.MethodOptions{},
+	}
+	proto.SetExtension(meth.Options, openapi_options.E_Openapiv2Operation, &openapi_options.Operation{
+		OperationId: "MyExample",
+	})
+	svc := &descriptorpb.ServiceDescriptorProto{
+		Name:   proto.String("ExampleService"),
+		Method: []*descriptorpb.MethodDescriptorProto{meth},
+	}
+	msg := &descriptor.Message{
+		DescriptorProto: msgdesc,
+	}
+	binding := func(method, path string) *descriptor.Binding {
+		return &descriptor.Binding{
+			HTTPMethod: method,
+			Body:       &descriptor.Body{FieldPath: nil},
+			PathTmpl: httprule.Template{
+				Version:  1,
+				OpCodes:  []int{0, 0},
+				Template: path,
+			},
+		}
+	}
+	file := &descriptor.File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+			Name:           proto.String("example.proto"),
+			Package:        proto.String("example"),
+			MessageType:    []*descriptorpb.DescriptorProto{msgdesc},
+			Service:        []*descriptorpb.ServiceDescriptorProto{svc},
+			Options: &descriptorpb.FileOptions{
+				GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+			},
+		},
+		GoPkg: descriptor.GoPackage{
+			Path: "example.com/path/to/example/example.pb",
+			Name: "example_pb",
+		},
+		Messages: []*descriptor.Message{msg},
+		Services: []*descriptor.Service{
+			{
+				ServiceDescriptorProto: svc,
+				Methods: []*descriptor.Method{
+					{
+						MethodDescriptorProto: meth,
+						RequestType:           msg,
+						ResponseType:          msg,
+						Bindings: []*descriptor.Binding{
+							binding("PUT", "/v1/echo"),
+							binding("PATCH", "/v1/echo"),
+							binding("POST", "/v2/echo"),
+						},
+					},
+				},
+			},
+		},
+	}
+
+	reg := descriptor.NewRegistry()
+	if err := AddErrorDefs(reg); err != nil {
+		t.Fatalf("AddErrorDefs(%#v) failed with %v; want success", reg, err)
+	}
+	fileCL := crossLinkFixture(file)
+	if err := reg.Load(reqFromFile(fileCL)); err != nil {
+		t.Fatalf("reg.Load(%#v) failed with %v; want success", *file, err)
+	}
+	result, err := applyTemplate(param{File: fileCL, reg: reg})
+	if err != nil {
+		t.Fatalf("applyTemplate(%#v) failed with %v; want success", *file, err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		got  string
+		want string
+	}{
+		{name: "PUT /v1/echo", got: result.getPathItemObject("/v1/echo").Put.OperationID, want: "MyExample"},
+		{name: "PATCH /v1/echo", got: result.getPathItemObject("/v1/echo").Patch.OperationID, want: "MyExample2"},
+		{name: "POST /v2/echo", got: result.getPathItemObject("/v2/echo").Post.OperationID, want: "MyExample3"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: OperationID = %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
 func TestOpenAPIConfigOptionsTakePrecedenceOverProtoOptions(t *testing.T) {
 	methodOptions := &descriptorpb.MethodOptions{}
 	proto.SetExtension(methodOptions, openapi_options.E_Openapiv2Operation, &openapi_options.Operation{
