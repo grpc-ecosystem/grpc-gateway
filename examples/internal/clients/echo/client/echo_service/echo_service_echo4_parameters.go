@@ -80,6 +80,9 @@ type EchoServiceEcho4Params struct {
 	// NIDVal.
 	NIDVal *string
 
+	// NoNote.
+	NoNote *string
+
 	// NoProgress.
 	//
 	// Format: int64
@@ -209,6 +212,17 @@ func (o *EchoServiceEcho4Params) SetNIDVal(nIDVal *string) {
 	o.NIDVal = nIDVal
 }
 
+// WithNoNote adds the noNote to the echo service echo4 params
+func (o *EchoServiceEcho4Params) WithNoNote(noNote *string) *EchoServiceEcho4Params {
+	o.SetNoNote(noNote)
+	return o
+}
+
+// SetNoNote adds the noNote to the echo service echo4 params
+func (o *EchoServiceEcho4Params) SetNoNote(noNote *string) {
+	o.NoNote = noNote
+}
+
 // WithNoProgress adds the noProgress to the echo service echo4 params
 func (o *EchoServiceEcho4Params) WithNoProgress(noProgress *string) *EchoServiceEcho4Params {
 	o.SetNoProgress(noProgress)
@@ -328,6 +342,23 @@ func (o *EchoServiceEcho4Params) WriteToRequest(r runtime.ClientRequest, reg str
 		if qNIDVal != "" {
 
 			if err := r.SetQueryParam("nId.val", qNIDVal); err != nil {
+				return err
+			}
+		}
+	}
+
+	if o.NoNote != nil {
+
+		// query param no.note
+		var qrNoNote string
+
+		if o.NoNote != nil {
+			qrNoNote = *o.NoNote
+		}
+		qNoNote := qrNoNote
+		if qNoNote != "" {
+
+			if err := r.SetQueryParam("no.note", qNoNote); err != nil {
 				return err
 			}
 		}
