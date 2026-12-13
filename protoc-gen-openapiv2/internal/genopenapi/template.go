@@ -1550,11 +1550,12 @@ func findServiceIndex(svc *descriptor.Service) int {
 // Parameters:
 //   - pathParts:	the URI parts parsed from the path template with `templateToParts` function
 //   - pathParams: the path parameters of the service binding
+//   - fields, msgs: the request message fields and messages that were passed to `templateToParts`
 //
 // Returns:
 //
 //	The modified pathParts and pathParams slice.
-func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, reg *descriptor.Registry) ([]string, []descriptor.Parameter) {
+func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, reg *descriptor.Registry, fields []*descriptor.Field, msgs []*descriptor.Message) ([]string, []descriptor.Parameter) {
 	expandedPathParts := []string{}
 	modifiedPathParams := pathParams
 	for _, pathPart := range pathParts {
@@ -1578,8 +1579,9 @@ func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, r
 			if !reg.GetUseJSONNamesForFields() {
 				return p.FieldPath.String() == paramName
 			}
-			fieldPath := casing.JSONCamelCase(p.FieldPath.String())
-			return fieldPath == paramName
+			// Name the parameter the way templateToParts did, which honours
+			// a custom json_name.
+			return lowerCamelCase(p.FieldPath.String(), fields, msgs) == paramName
 		})
 		if pathParamIndex == -1 {
 			panic(fmt.Sprintf("Path parameter %q not found in path parameters", paramName))
@@ -1648,7 +1650,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 				parts := templateToParts(b.PathTmpl.Template, reg, meth.RequestType.Fields, msgs)
 				pathParams := b.PathParams
 				if reg.GetExpandSlashedPathPatterns() {
-					parts, pathParams = expandPathPatterns(parts, pathParams, reg)
+					parts, pathParams = expandPathPatterns(parts, pathParams, reg, meth.RequestType.Fields, msgs)
 				}
 				// extract any constraints specified in the path placeholders into ECMA regular expressions
 				pathParamRegexpMap := partsToRegexpMap(parts)
