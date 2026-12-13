@@ -51,6 +51,7 @@ func buildOperation(b *schemaBuilder, svc *descriptor.Service, tag string, m *de
 
 	op.Responses = buildResponses(b, m, binding)
 	if o, ok := methodOperationAnnotation(m); ok {
+		b.linkScope = fmt.Sprintf("openapiv3 operation %s.%s", svc.GetName(), m.GetName())
 		if err := applyOperationOverride(op, o, b.doc.Components.Parameters, b.doc.Components.Examples); err != nil {
 			return nil, fmt.Errorf("openapiv3 operation %s.%s: %w", svc.GetName(), m.GetName(), err)
 		}
@@ -546,7 +547,7 @@ func buildComponentResponses(b *schemaBuilder, responses map[string]*options.Res
 
 // responseSetsInlineFields reports whether o sets any field besides ref.
 func responseSetsInlineFields(o *options.Response) bool {
-	return o.GetDescription() != "" || len(o.GetMessages()) > 0 || len(o.GetHeaders()) > 0
+	return o.GetDescription() != "" || len(o.GetMessages()) > 0 || len(o.GetHeaders()) > 0 || len(o.GetLinks()) > 0
 }
 
 // convertResponse converts a single inline response. Description is
@@ -561,6 +562,19 @@ func convertResponse(b *schemaBuilder, label string, o *options.Response) (*Resp
 		return nil, err
 	}
 	r.Headers = headers
+	links, err := convertResponseLinks(label, o.GetLinks(), b.doc.Components.Links)
+	if err != nil {
+		return nil, err
+	}
+	r.Links = links
+	for _, name := range slices.Sorted(maps.Keys(links)) {
+		if l := links[name].Value; l != nil {
+			b.linkTargets = append(b.linkTargets, linkTarget{
+				label:       fmt.Sprintf("%s: %s.links[%q]", b.linkScope, label, name),
+				operationID: l.OperationID,
+			})
+		}
+	}
 	s, err := annotatedMessagesSchema(b, label, o.GetMessages())
 	if err != nil {
 		return nil, err

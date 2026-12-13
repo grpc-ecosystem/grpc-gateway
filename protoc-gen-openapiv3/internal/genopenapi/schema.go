@@ -19,6 +19,19 @@ import (
 type schemaBuilder struct {
 	reg *descriptor.Registry
 	doc *Document
+	// linkScope prefixes the errors of link targets recorded while it is
+	// set, for example "openapiv3 operation FooService.Get".
+	linkScope string
+	// linkTargets are the operationIds that inline response links point
+	// at. They're checked once every operation of the document is known.
+	linkTargets []linkTarget
+}
+
+// linkTarget remembers the operationId a link points at, deferred for
+// validation after all operations are built.
+type linkTarget struct {
+	label       string
+	operationID string
 }
 
 func newSchemaBuilder(reg *descriptor.Registry, doc *Document) *schemaBuilder {

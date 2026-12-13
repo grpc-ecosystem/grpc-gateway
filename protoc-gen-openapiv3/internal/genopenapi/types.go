@@ -498,6 +498,7 @@ type Response struct {
 	Description string                `json:"description"`
 	Headers     map[string]*HeaderRef `json:"headers,omitempty"`
 	Content     map[string]*MediaType `json:"content,omitempty"`
+	Links       map[string]*LinkRef   `json:"links,omitempty"`
 }
 
 // NewResponse constructs a Response with the required description set.
@@ -531,6 +532,36 @@ func (r *ResponseRef) MarshalJSON() ([]byte, error) {
 		return json.Marshal(map[string]string{"$ref": r.Ref})
 	}
 	return json.Marshal(r.Value)
+}
+
+// Link describes an operation a client can call next using values from a
+// response.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#link-object
+type Link struct {
+	OperationID string            `json:"operationId,omitempty"`
+	Parameters  map[string]string `json:"parameters,omitempty"`
+	RequestBody string            `json:"requestBody,omitempty"`
+	Description string            `json:"description,omitempty"`
+}
+
+// LinkRef is either an inline Link or a $ref to a component link.
+//
+// Spec (reference form): https://spec.openapis.org/oas/v3.1.0#reference-object
+type LinkRef struct {
+	Ref   string
+	Value *Link
+}
+
+// MarshalJSON dispatches between $ref and inline value.
+func (l *LinkRef) MarshalJSON() ([]byte, error) {
+	if l == nil {
+		return []byte("null"), nil
+	}
+	if l.Ref != "" {
+		return json.Marshal(map[string]string{"$ref": l.Ref})
+	}
+	return json.Marshal(l.Value)
 }
 
 // Header is a response header description (a Parameter without name/in).
@@ -704,8 +735,8 @@ func NewSchemaRef(name string) *SchemaOrRef {
 }
 
 // Components is the components/* section. Schemas are built from the proto
-// types; responses, parameters, examples, headers and security schemes come from the
-// document annotation.
+// types; responses, parameters, examples, request bodies, headers, security
+// schemes and links come from the document annotation.
 //
 // Spec: https://spec.openapis.org/oas/v3.1.0#components-object
 type Components struct {
@@ -716,11 +747,12 @@ type Components struct {
 	RequestBodies   map[string]*RequestBody    `json:"-"`
 	Headers         map[string]*Header         `json:"-"`
 	SecuritySchemes map[string]*SecurityScheme `json:"-"`
+	Links           map[string]*Link           `json:"-"`
 }
 
 // Empty reports whether the components section has no content to emit.
 func (c *Components) Empty() bool {
-	return c == nil || (len(c.Schemas) == 0 && len(c.Responses) == 0 && len(c.Parameters) == 0 && len(c.Examples) == 0 && len(c.RequestBodies) == 0 && len(c.Headers) == 0 && len(c.SecuritySchemes) == 0)
+	return c == nil || (len(c.Schemas) == 0 && len(c.Responses) == 0 && len(c.Parameters) == 0 && len(c.Examples) == 0 && len(c.RequestBodies) == 0 && len(c.Headers) == 0 && len(c.SecuritySchemes) == 0 && len(c.Links) == 0)
 }
 
 // MarshalJSON emits components sub-maps with keys in lexicographic order so
@@ -751,6 +783,9 @@ func (c *Components) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	if err := writeSortedKeys(&buf, &first, "securitySchemes", c.SecuritySchemes); err != nil {
+		return nil, err
+	}
+	if err := writeSortedKeys(&buf, &first, "links", c.Links); err != nil {
 		return nil, err
 	}
 	buf.WriteByte('}')
