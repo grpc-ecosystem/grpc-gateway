@@ -373,13 +373,15 @@ func TestConvertIntJSONNumberForms(t *testing.T) {
 		{name: "negative exponent cancels digits", input: "100e-2", output: 1},
 		{name: "negative exponent shifts digits", input: "1230e-1", output: 123},
 
-		// Pre-existing looseness, kept deliberately: ca06c22 made these base 10
-		// on purpose and TestConvertInt64Slice pins "010". protojson rejects
-		// both, but tightening them would break existing callers.
-		{name: "leading zero is decimal not octal", input: "010", output: 10},
-		{name: "leading plus still accepted", input: "+1", output: 1},
-
 		// Still rejected.
+		// Not JSON numbers, though strconv.ParseInt reads them: protojson
+		// rejects both in a request body, so a query or path parameter has to
+		// reject them too.
+		{name: "leading plus not accepted", input: "+1", wanterr: true},
+		{name: "plus zero not accepted", input: "+0", wanterr: true},
+		{name: "leading zero not accepted", input: "010", wanterr: true},
+		{name: "bare leading zero not accepted", input: "01", wanterr: true},
+		{name: "negative leading zero not accepted", input: "-010", wanterr: true},
 		{name: "not integral", input: "2.1", wanterr: true},
 		{name: "fraction from negative exponent", input: "1e-2", wanterr: true},
 		{name: "non-zero digit shifted out", input: "10e-2", wanterr: true},
@@ -451,8 +453,10 @@ func TestConvertUintJSONNumberForms(t *testing.T) {
 		{name: "trailing zero fraction", input: "5.0", output: 5},
 		{name: "fraction absorbed by exponent", input: "1.5e1", output: 15},
 		{name: "negative exponent shifts digits", input: "1230e-1", output: 123},
-		{name: "leading zero is decimal not octal", input: "010", output: 10},
 
+		{name: "leading zero not accepted", input: "010", wanterr: true},
+		{name: "bare leading zero not accepted", input: "01", wanterr: true},
+		{name: "leading plus not accepted", input: "+1", wanterr: true},
 		{name: "negative not accepted", input: "-1", wanterr: true},
 		{name: "negative with exponent not accepted", input: "-1e2", wanterr: true},
 		{name: "not integral", input: "2.1", wanterr: true},
@@ -594,7 +598,8 @@ func TestConvertInt64Slice(t *testing.T) {
 		{name: "invalid element", input: "1,notanint", sep: ",", wanterr: true},
 		{name: "hex not accepted", input: "0x10", sep: ",", wanterr: true},
 		{name: "underscores not accepted", input: "1_0", sep: ",", wanterr: true},
-		{name: "leading zero is decimal not octal", input: "010", sep: ",", output: []int64{10}},
+		{name: "leading zero not accepted", input: "010", sep: ",", wanterr: true},
+		{name: "leading plus not accepted", input: "+1", sep: ",", wanterr: true},
 	}
 	for _, spec := range specs {
 		t.Run(spec.name, func(t *testing.T) {
@@ -625,7 +630,8 @@ func TestConvertInt32Slice(t *testing.T) {
 		{name: "overflows int32", input: "2147483648", sep: ",", wanterr: true},
 		{name: "hex not accepted", input: "0x10", sep: ",", wanterr: true},
 		{name: "underscores not accepted", input: "1_0", sep: ",", wanterr: true},
-		{name: "leading zero is decimal not octal", input: "010", sep: ",", output: []int32{10}},
+		{name: "leading zero not accepted", input: "010", sep: ",", wanterr: true},
+		{name: "leading plus not accepted", input: "+1", sep: ",", wanterr: true},
 	}
 	for _, spec := range specs {
 		t.Run(spec.name, func(t *testing.T) {
@@ -655,7 +661,8 @@ func TestConvertUint64Slice(t *testing.T) {
 		{name: "invalid element", input: "1,-2", sep: ",", wanterr: true},
 		{name: "hex not accepted", input: "0x10", sep: ",", wanterr: true},
 		{name: "underscores not accepted", input: "1_0", sep: ",", wanterr: true},
-		{name: "leading zero is decimal not octal", input: "010", sep: ",", output: []uint64{10}},
+		{name: "leading zero not accepted", input: "010", sep: ",", wanterr: true},
+		{name: "leading plus not accepted", input: "+1", sep: ",", wanterr: true},
 	}
 	for _, spec := range specs {
 		t.Run(spec.name, func(t *testing.T) {
@@ -686,7 +693,8 @@ func TestConvertUint32Slice(t *testing.T) {
 		{name: "overflows uint32", input: "4294967296", sep: ",", wanterr: true},
 		{name: "hex not accepted", input: "0x10", sep: ",", wanterr: true},
 		{name: "underscores not accepted", input: "1_0", sep: ",", wanterr: true},
-		{name: "leading zero is decimal not octal", input: "010", sep: ",", output: []uint32{10}},
+		{name: "leading zero not accepted", input: "010", sep: ",", wanterr: true},
+		{name: "leading plus not accepted", input: "+1", sep: ",", wanterr: true},
 	}
 	for _, spec := range specs {
 		t.Run(spec.name, func(t *testing.T) {

@@ -588,6 +588,63 @@ func TestPopulateParameters(t *testing.T) {
 			wanterr: errors.New(`parsing field "int32_value": strconv.ParseInt: parsing "2147483648": value out of range`),
 		},
 		{
+			// Reject a leading plus on an integer; proto3 JSON requires a JSON
+			// number, which allows only a leading minus.
+			values: url.Values{
+				"int64_value": {"+1"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "int64_value": invalid syntax "+1"`),
+		},
+		{
+			// Reject leading zeroes on an integer; a JSON number's integer part
+			// is a single zero or a non-zero digit followed by any digits.
+			values: url.Values{
+				"uint32_value": {"010"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "uint32_value": invalid syntax "010"`),
+		},
+		{
+			// An integer map key is a JSON object member name, not a JSON
+			// number: protojson reads it with strconv.ParseInt, so a leading
+			// plus and leading zeroes are valid in a key where they are not
+			// valid in a value.
+			values: url.Values{
+				"map_value3[+1]":  {"a"},
+				"map_value5[-01]": {"b"},
+				"map_value9[010]": {"c"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				MapValue3: map[int32]string{1: "a"},
+				MapValue5: map[int64]string{-1: "b"},
+				MapValue9: map[uint64]string{10: "c"},
+			},
+		},
+		{
+			// Conversely an exponent form is not valid in a key, for all that
+			// it is valid in a value.
+			values: url.Values{
+				"map_value3[1e0]": {"a"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing map key "map_value3": strconv.ParseInt: parsing "1e0": invalid syntax`),
+		},
+		{
+			// Nor is negative zero valid in an unsigned key, for all that it is
+			// valid in an unsigned value.
+			values: url.Values{
+				"map_value7[-0]": {"a"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing map key "map_value7": strconv.ParseUint: parsing "-0": invalid syntax`),
+		},
+		{
 			// Error when dereferencing a list of messages
 			values: url.Values{
 				"repeated_message.value": {"1"},
