@@ -5,9 +5,9 @@ load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
 http_archive(
     name = "bazel_features",
-    sha256 = "6791dbf85c0a8edf5be06d74bdf5161470dc91a802f4734cbf84d7d335cb3d9e",
-    strip_prefix = "bazel_features-1.57.0",
-    url = "https://github.com/bazel-contrib/bazel_features/releases/download/v1.57.0/bazel_features-v1.57.0.tar.gz",
+    sha256 = "2064f33f3b5be9a9f877107c8e60efeb5b6c3746cc95be1b566939ca0a3e4b80",
+    strip_prefix = "bazel_features-1.58.0",
+    url = "https://github.com/bazel-contrib/bazel_features/releases/download/v1.58.0/bazel_features-v1.58.0.tar.gz",
 )
 
 load("@bazel_features//:deps.bzl", "bazel_features_deps")
