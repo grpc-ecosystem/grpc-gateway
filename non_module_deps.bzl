@@ -23,9 +23,9 @@ go_library(
     visibility = ["//visibility:public"],
 )
 """,
-        sha256 = "934684d15d0bcfb447032a4d9a02121fc2940274eff5edcf10f1a4665375bce2",
-        strip_prefix = "hujson-91791f591629331dc5c9d25e5e494eb8394a5c70",
-        urls = ["https://github.com/tailscale/hujson/archive/91791f591629331dc5c9d25e5e494eb8394a5c70.tar.gz"],
+        sha256 = "c751d86413f6d06915eabd1b4c3b4683adf426d3dc785a4fe95f759c83291f67",
+        strip_prefix = "hujson-8cf2fc3ee7af239c755a8097d632da5638cea27c",
+        urls = ["https://github.com/tailscale/hujson/archive/8cf2fc3ee7af239c755a8097d632da5638cea27c.tar.gz"],
     )
     http_archive(
         name = "com_github_google_safeopen",
