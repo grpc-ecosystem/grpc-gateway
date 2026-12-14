@@ -285,7 +285,7 @@
   "moduleExtensions": {
     "//:non_module_deps.bzl%non_module_deps": {
       "general": {
-        "bzlTransitiveDigest": "m4KzZzBykfbcjRYGxNznGHZjaZTmU2a1O2IqMCuORb0=",
+        "bzlTransitiveDigest": "efE64j6XCwtxRZGNQGrIt7/SD55FoXhubJr9J+AOWTc=",
         "usagesDigest": "iXvfBtzAbLvbLe9kllQpE1XGaenkPW3Qmggx56ZxOoQ=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
@@ -305,10 +305,10 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
             "attributes": {
               "build_file_content": "load(\"@io_bazel_rules_go//go:def.bzl\", \"go_library\")\n\ngo_library(\n    name = \"hujson\",\n    srcs = glob([\"*.go\"], exclude = [\"*_test.go\"]),\n    importpath = \"github.com/tailscale/hujson\",\n    visibility = [\"//visibility:public\"],\n)\n",
-              "sha256": "934684d15d0bcfb447032a4d9a02121fc2940274eff5edcf10f1a4665375bce2",
-              "strip_prefix": "hujson-91791f591629331dc5c9d25e5e494eb8394a5c70",
+              "sha256": "c751d86413f6d06915eabd1b4c3b4683adf426d3dc785a4fe95f759c83291f67",
+              "strip_prefix": "hujson-8cf2fc3ee7af239c755a8097d632da5638cea27c",
               "urls": [
-                "https://github.com/tailscale/hujson/archive/91791f591629331dc5c9d25e5e494eb8394a5c70.tar.gz"
+                "https://github.com/tailscale/hujson/archive/8cf2fc3ee7af239c755a8097d632da5638cea27c.tar.gz"
               ]
             }
           },
