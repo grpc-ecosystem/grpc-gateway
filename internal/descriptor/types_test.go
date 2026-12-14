@@ -479,3 +479,57 @@ func TestParameterConvertFuncExprPresence(t *testing.T) {
 		})
 	}
 }
+
+// TestParameterOpaqueConvertFuncExpr checks that OpaqueConvertFuncExpr always
+// selects value-returning scalar converters for proto2 and proto3 optional
+// fields (matching opaque setter signatures) while preserving slice and
+// well-known-type converters.
+func TestParameterOpaqueConvertFuncExpr(t *testing.T) {
+	for _, spec := range []struct {
+		name           string
+		syntax         string
+		label          descriptorpb.FieldDescriptorProto_Label
+		typ            descriptorpb.FieldDescriptorProto_Type
+		typeName       string
+		proto3Optional bool
+		want           string
+	}{
+		{name: "proto3 optional string", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_STRING, proto3Optional: true, want: "runtime.String"},
+		{name: "proto3 optional int32", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_INT32, proto3Optional: true, want: "runtime.Int32"},
+		{name: "proto3 optional bytes", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_BYTES, proto3Optional: true, want: "runtime.Bytes"},
+		{name: "proto2 string", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_STRING, want: "runtime.String"},
+		{name: "proto2 int64", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_REQUIRED, typ: descriptorpb.FieldDescriptorProto_TYPE_INT64, want: "runtime.Int64"},
+		{name: "proto2 repeated string", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED, typ: descriptorpb.FieldDescriptorProto_TYPE_STRING, want: "runtime.StringSlice"},
+		{name: "proto2 repeated bytes", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED, typ: descriptorpb.FieldDescriptorProto_TYPE_BYTES, want: "runtime.BytesSlice"},
+		{name: "proto3 optional well-known type", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, typeName: ".google.protobuf.Timestamp", proto3Optional: true, want: "runtime.Timestamp"},
+	} {
+		t.Run(spec.name, func(t *testing.T) {
+			file := &File{FileDescriptorProto: &descriptorpb.FileDescriptorProto{Syntax: proto.String(spec.syntax)}}
+			msg := &Message{File: file, DescriptorProto: &descriptorpb.DescriptorProto{Name: proto.String("Request")}}
+			fdp := &descriptorpb.FieldDescriptorProto{
+				Name:           proto.String("value"),
+				Label:          spec.label.Enum(),
+				Type:           spec.typ.Enum(),
+				Proto3Optional: proto.Bool(spec.proto3Optional),
+			}
+			if spec.typeName != "" {
+				fdp.TypeName = proto.String(spec.typeName)
+			}
+			field := &Field{
+				Message:              msg,
+				FieldDescriptorProto: fdp,
+			}
+			param := Parameter{
+				FieldPath: FieldPath{{Name: "value", Target: field}},
+				Target:    field,
+			}
+			got, err := param.OpaqueConvertFuncExpr()
+			if err != nil {
+				t.Fatalf("param.OpaqueConvertFuncExpr() failed with %v; want success", err)
+			}
+			if got != spec.want {
+				t.Errorf("param.OpaqueConvertFuncExpr() = %q; want %q", got, spec.want)
+			}
+		})
+	}
+}

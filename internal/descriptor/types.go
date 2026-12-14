@@ -279,15 +279,30 @@ type Parameter struct {
 // ConvertFuncExpr returns a go expression of a converter function.
 // The converter function converts a string into a value for the parameter.
 func (p Parameter) ConvertFuncExpr() (string, error) {
+	return p.convertFuncExpr(false)
+}
+
+// OpaqueConvertFuncExpr returns a go expression of a converter function for
+// the opaque API, whose scalar setters take non-pointer values even for proto2
+// and proto3 optional fields.
+func (p Parameter) OpaqueConvertFuncExpr() (string, error) {
+	return p.convertFuncExpr(true)
+}
+
+func (p Parameter) convertFuncExpr(opaque bool) (string, error) {
 	tbl := proto3ConvertFuncs
-	if !p.IsProto2() && p.IsRepeated() {
-		tbl = proto3RepeatedConvertFuncs
-	} else if !p.IsProto2() && p.IsOptionalProto3() {
-		tbl = proto3OptionalConvertFuncs
-	} else if p.IsProto2() && !p.IsRepeated() {
-		tbl = proto2ConvertFuncs
-	} else if p.IsProto2() && p.IsRepeated() {
-		tbl = proto2RepeatedConvertFuncs
+	if p.IsRepeated() {
+		if p.IsProto2() && !opaque {
+			tbl = proto2RepeatedConvertFuncs
+		} else {
+			tbl = proto3RepeatedConvertFuncs
+		}
+	} else if !opaque {
+		if p.IsProto2() {
+			tbl = proto2ConvertFuncs
+		} else if p.IsOptionalProto3() {
+			tbl = proto3OptionalConvertFuncs
+		}
 	}
 	typ := p.Target.GetType()
 	conv, ok := tbl[typ]

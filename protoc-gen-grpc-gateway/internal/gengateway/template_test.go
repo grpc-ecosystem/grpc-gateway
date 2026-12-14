@@ -617,34 +617,65 @@ func TestApplyTemplateOpaquePathParams(t *testing.T) {
 	oneofField := proto.Clone(baseField).(*descriptorpb.FieldDescriptorProto)
 	oneofField.OneofIndex = proto.Int32(0)
 
+	proto3OptionalField := proto.Clone(baseField).(*descriptorpb.FieldDescriptorProto)
+	proto3OptionalField.OneofIndex = proto.Int32(0)
+	proto3OptionalField.Proto3Optional = proto.Bool(true)
+
+	proto2IntField := proto.Clone(baseField).(*descriptorpb.FieldDescriptorProto)
+	proto2IntField.Type = descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum()
+
 	tcs := map[string]struct {
+		syntax     string
 		field      *descriptorpb.FieldDescriptorProto
 		enumDesc   *descriptorpb.EnumDescriptorProto
 		httpMethod string
-		expect     string
+		expect     []string
 		notExpect  string
 	}{
 		"oneof scalar GET": {
 			field:      oneofField,
 			httpMethod: "GET",
-			expect:     "protoReq.SetKind(convertedKind)",
+			expect:     []string{"protoReq.SetKind(convertedKind)"},
 			notExpect:  "protoReq.Kind",
 		},
 		"scalar GET": {
 			field:      baseField,
 			httpMethod: "GET",
-			expect:     "protoReq.SetKind(convertedKind)",
+			expect:     []string{"protoReq.SetKind(convertedKind)"},
+		},
+		"proto3 optional scalar GET": {
+			field:      proto3OptionalField,
+			httpMethod: "GET",
+			expect: []string{
+				"convertedKind, err := runtime.String(val)",
+				"protoReq.SetKind(convertedKind)",
+			},
+			notExpect: "runtime.StringP",
+		},
+		"proto2 scalar GET": {
+			syntax:     "proto2",
+			field:      proto2IntField,
+			httpMethod: "GET",
+			expect: []string{
+				"convertedKind, err := runtime.Int32(val)",
+				"protoReq.SetKind(convertedKind)",
+			},
+			notExpect: "runtime.Int32P",
 		},
 		"enum PATCH": {
 			field:      enumField,
 			enumDesc:   enumDesc,
 			httpMethod: "PATCH",
-			expect:     "protoReq.SetKind(Color(e))",
+			expect:     []string{"protoReq.SetKind(Color(e))"},
 		},
 	}
 
 	for name, tc := range tcs {
 		t.Run(name, func(t *testing.T) {
+			syntax := tc.syntax
+			if syntax == "" {
+				syntax = "proto3"
+			}
 			msgdesc := &descriptorpb.DescriptorProto{
 				Name: proto.String("ExampleMessage"),
 				Field: []*descriptorpb.FieldDescriptorProto{
@@ -661,7 +692,7 @@ func TestApplyTemplateOpaquePathParams(t *testing.T) {
 			fileDesc := &descriptorpb.FileDescriptorProto{
 				Name:        proto.String("example.proto"),
 				Package:     proto.String("example"),
-				Syntax:      proto.String("proto3"),
+				Syntax:      proto.String(syntax),
 				MessageType: []*descriptorpb.DescriptorProto{msgdesc},
 				Options: &descriptorpb.FileOptions{
 					GoPackage: proto.String("example.com/path/to/example/example.pb;example_pb"),
@@ -750,8 +781,10 @@ func TestApplyTemplateOpaquePathParams(t *testing.T) {
 				t.Fatalf("applyTemplate failed: %v", err)
 			}
 
-			if !strings.Contains(got, tc.expect) {
-				t.Fatalf("generated code missing %q: %s", tc.expect, got)
+			for _, want := range tc.expect {
+				if n := strings.Count(got, want); n != 2 {
+					t.Fatalf("generated code contains %q %d times (want 2, for client and local handlers): %s", want, n, got)
+				}
 			}
 			if tc.notExpect != "" && strings.Contains(got, tc.notExpect) {
 				t.Fatalf("generated code unexpectedly contains %q: %s", tc.notExpect, got)
