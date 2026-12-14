@@ -449,13 +449,13 @@
         },
         {
           "importpath": "google.golang.org/genproto/googleapis/api",
-          "sha256": "cfeebfcb792f99f1f96b57d1a66657f932f1f686fb4632a1c60203ca83dfa3bc",
-          "version": "v0.0.0-20261208174415-ec42e8b014cb"
+          "sha256": "fcbccc6faf308bc7a34483eeaec0451a8a8409f3db3eefd653d06fd12bf2f95f",
+          "version": "v0.0.0-20261214173527-5f09e1c32006"
         },
         {
           "importpath": "google.golang.org/genproto/googleapis/rpc",
           "sha256": "cc87a436b5812cd113ef688ec9252354ecd570f2f58095ad3d1d45e0a4a15f1a",
-          "version": "v0.0.0-20261202194610-22e8acf14972"
+          "version": "v0.0.0-20261208174415-ec42e8b014cb"
         },
         {
           "importpath": "google.golang.org/grpc",
