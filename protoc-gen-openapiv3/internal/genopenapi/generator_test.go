@@ -3154,3 +3154,173 @@ func TestConvertComponentLinks_Errors(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerate_ComponentCallbacks(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/component_callbacks.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Components struct {
+			Callbacks json.RawMessage            `json:"callbacks"`
+			Schemas   map[string]json.RawMessage `json:"schemas"`
+		} `json:"components"`
+		Paths map[string]map[string]struct {
+			Callbacks json.RawMessage `json:"callbacks"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	assertJSONEqual(t, doc.Components.Callbacks, []byte(`{
+		"Cancelled": {
+			"{$request.body#/callbackUrl}/cancelled": {
+				"post": {
+					"requestBody": {"$ref": "#/components/requestBodies/EventBody"},
+					"responses": {"2XX": {"description": "The notice was received."}}
+				}
+			}
+		}
+	}`))
+	// Requests sharing an expression land in one path item.
+	assertJSONEqual(t, doc.Paths["/v1/subscriptions"]["post"].Callbacks, []byte(`{
+		"onCancel": {"$ref": "#/components/callbacks/Cancelled"},
+		"onEvent": {
+			"{$request.body#/callbackUrl}": {
+				"post": {
+					"summary": "Delivers an event.",
+					"requestBody": {
+						"content": {"application/json": {"schema": {"$ref": "#/components/schemas/cb.v1.Event"}}},
+						"required": true
+					},
+					"responses": {"204": {"description": "The event was received."}}
+				},
+				"head": {"description": "Checks that the URL is reachable."}
+			}
+		}
+	}`))
+	// Only callbacks use cb.v1.Event, so its schema comes from them.
+	if _, ok := doc.Components.Schemas["cb.v1.Event"]; !ok {
+		t.Errorf("components.schemas is missing cb.v1.Event: %s", got)
+	}
+}
+
+func TestGenerate_CallbackErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		mutate  func(doc *options.Document, op *options.Operation)
+		wantErr string
+	}{
+		{
+			name: "invalid name",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["on event"] = op.Callbacks["onEvent"]
+			},
+			wantErr: `openapiv3 operation EventService.Subscribe: callbacks["on event"]: name may only contain letters, digits`,
+		},
+		{
+			name: "no requests",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests = nil
+			},
+			wantErr: `callbacks["onEvent"]: requests is required`,
+		},
+		{
+			name: "ref combined with requests",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Ref = "Cancelled"
+			},
+			wantErr: `callbacks["onEvent"]: ref "Cancelled" can't be combined with requests`,
+		},
+		{
+			name: "undeclared ref",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onCancel"].Ref = "Missing"
+			},
+			wantErr: `callbacks["onCancel"]: references undeclared component callback "Missing"; add it to openapiv3_document.components.callbacks`,
+		},
+		{
+			name: "ref on component",
+			mutate: func(doc *options.Document, _ *options.Operation) {
+				doc.Components.Callbacks["Cancelled"].Ref = "Other"
+			},
+			wantErr: `openapiv3 document components: callbacks["Cancelled"]: ref is not allowed on a component callback`,
+		},
+		{
+			name: "missing expression",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[1].Expression = ""
+			},
+			wantErr: `callbacks["onEvent"].requests[1]: expression is required`,
+		},
+		{
+			name: "missing method",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[1].Method = ""
+			},
+			wantErr: `callbacks["onEvent"].requests[1]: method is required`,
+		},
+		{
+			name: "unknown method",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[1].Method = "REPORT"
+			},
+			wantErr: `callbacks["onEvent"].requests[1]: method "REPORT" isn't one OpenAPI can describe`,
+		},
+		{
+			name: "same method and expression twice",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[1].Method = "POST"
+			},
+			wantErr: `callbacks["onEvent"].requests[1]: another request already uses POST "{$request.body#/callbackUrl}"`,
+		},
+		{
+			name: "request body without messages",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[0].RequestBody = &options.RequestBody{Description: "x"}
+			},
+			wantErr: `callbacks["onEvent"].requests[0].request_body: messages is required`,
+		},
+		{
+			name: "undeclared request body ref",
+			mutate: func(doc *options.Document, _ *options.Operation) {
+				doc.Components.Callbacks["Cancelled"].Requests[0].RequestBody.Ref = "Missing"
+			},
+			wantErr: `callbacks["Cancelled"].requests[0].request_body: references undeclared component request body "Missing"`,
+		},
+		{
+			name: "invalid response code",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[0].Responses["ok"] = &options.Response{Description: "x"}
+			},
+			wantErr: `callbacks["onEvent"].requests[0].responses: key "ok" must be an HTTP status code`,
+		},
+		{
+			name: "response link to unknown operation",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[0].Responses["204"].Links = map[string]*options.Link{
+					"Next": {OperationId: "EventService_Missing"},
+				}
+			},
+			wantErr: `openapiv3 operation EventService.Subscribe: callbacks["onEvent"].requests[0]: responses["204"].links["Next"]: operation_id "EventService_Missing" doesn't name an operation of this document`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := loadRequest(t, "testdata/component_callbacks.prototext")
+			file := req.GetProtoFile()[0]
+			doc := proto.GetExtension(file.GetOptions(), options.E_Openapiv3Document).(*options.Document)
+			op := proto.GetExtension(file.GetService()[0].GetMethod()[0].GetOptions(), options.E_Openapiv3Operation).(*options.Operation)
+			tc.mutate(doc, op)
+			gotErr := runGeneratorExpectError(t, req)
+			if !strings.Contains(gotErr, tc.wantErr) {
+				t.Errorf("error: want substring %q, got %q", tc.wantErr, gotErr)
+			}
+		})
+	}
+}

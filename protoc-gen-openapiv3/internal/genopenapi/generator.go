@@ -52,7 +52,7 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 	}
 	b := newSchemaBuilder(reg, doc)
 	if hasDoc {
-		// Component responses and request bodies name proto messages, so they're built once the
+		// Component responses, request bodies and callbacks name proto messages, so they're built once the
 		// schema builder exists and before any operation can reference them.
 		b.linkScope = "openapiv3 document components"
 		responses, err := buildComponentResponses(b, d.GetComponents().GetResponses())
@@ -65,6 +65,13 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 			return nil, false, fmt.Errorf("openapiv3 document components: %w", err)
 		}
 		doc.Components.RequestBodies = bodies
+		// Callbacks last: their requests can reference component
+		// responses and request bodies.
+		callbacks, err := buildComponentCallbacks(b, d.GetComponents().GetCallbacks())
+		if err != nil {
+			return nil, false, fmt.Errorf("openapiv3 document components: %w", err)
+		}
+		doc.Components.Callbacks = callbacks
 	}
 
 	// Prime seenTags with any document-level annotation tags so a service's

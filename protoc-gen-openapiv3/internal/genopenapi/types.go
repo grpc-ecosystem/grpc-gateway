@@ -311,17 +311,18 @@ func isPathItemMethod(method string) bool {
 //
 // Spec: https://spec.openapis.org/oas/v3.1.0#operation-object
 type Operation struct {
-	Tags         []string              `json:"tags,omitempty"`
-	Summary      string                `json:"summary,omitempty"`
-	Description  string                `json:"description,omitempty"`
-	ExternalDocs *ExternalDocs         `json:"externalDocs,omitempty"`
-	OperationID  string                `json:"operationId,omitempty"`
-	Parameters   []*ParameterRef       `json:"parameters,omitempty"`
-	RequestBody  *RequestBodyRef       `json:"requestBody,omitempty"`
-	Responses    *Responses            `json:"responses,omitempty"`
-	Deprecated   bool                  `json:"deprecated,omitempty"`
-	Security     []SecurityRequirement `json:"security,omitempty"`
-	Servers      []*Server             `json:"servers,omitempty"`
+	Tags         []string                `json:"tags,omitempty"`
+	Summary      string                  `json:"summary,omitempty"`
+	Description  string                  `json:"description,omitempty"`
+	ExternalDocs *ExternalDocs           `json:"externalDocs,omitempty"`
+	OperationID  string                  `json:"operationId,omitempty"`
+	Parameters   []*ParameterRef         `json:"parameters,omitempty"`
+	RequestBody  *RequestBodyRef         `json:"requestBody,omitempty"`
+	Responses    *Responses              `json:"responses,omitempty"`
+	Callbacks    map[string]*CallbackRef `json:"callbacks,omitempty"`
+	Deprecated   bool                    `json:"deprecated,omitempty"`
+	Security     []SecurityRequirement   `json:"security,omitempty"`
+	Servers      []*Server               `json:"servers,omitempty"`
 
 	// Extensions holds "x-*" specification extensions set via the
 	// openapiv3_operation annotation. Rendered inline by MarshalJSON.
@@ -734,9 +735,35 @@ func NewSchemaRef(name string) *SchemaOrRef {
 	return &SchemaOrRef{Ref: "#/components/schemas/" + name}
 }
 
+// Callback maps the runtime expression of each callback URL to the path
+// item describing the requests sent to it.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#callback-object
+type Callback map[string]*PathItem
+
+// CallbackRef is either an inline Callback or a $ref to a component
+// callback.
+//
+// Spec (reference form): https://spec.openapis.org/oas/v3.1.0#reference-object
+type CallbackRef struct {
+	Ref   string
+	Value Callback
+}
+
+// MarshalJSON dispatches between $ref and inline value.
+func (c *CallbackRef) MarshalJSON() ([]byte, error) {
+	if c == nil {
+		return []byte("null"), nil
+	}
+	if c.Ref != "" {
+		return json.Marshal(map[string]string{"$ref": c.Ref})
+	}
+	return json.Marshal(c.Value)
+}
+
 // Components is the components/* section. Schemas are built from the proto
 // types; responses, parameters, examples, request bodies, headers, security
-// schemes and links come from the document annotation.
+// schemes, links and callbacks come from the document annotation.
 //
 // Spec: https://spec.openapis.org/oas/v3.1.0#components-object
 type Components struct {
@@ -748,11 +775,12 @@ type Components struct {
 	Headers         map[string]*Header         `json:"-"`
 	SecuritySchemes map[string]*SecurityScheme `json:"-"`
 	Links           map[string]*Link           `json:"-"`
+	Callbacks       map[string]Callback        `json:"-"`
 }
 
 // Empty reports whether the components section has no content to emit.
 func (c *Components) Empty() bool {
-	return c == nil || (len(c.Schemas) == 0 && len(c.Responses) == 0 && len(c.Parameters) == 0 && len(c.Examples) == 0 && len(c.RequestBodies) == 0 && len(c.Headers) == 0 && len(c.SecuritySchemes) == 0 && len(c.Links) == 0)
+	return c == nil || (len(c.Schemas) == 0 && len(c.Responses) == 0 && len(c.Parameters) == 0 && len(c.Examples) == 0 && len(c.RequestBodies) == 0 && len(c.Headers) == 0 && len(c.SecuritySchemes) == 0 && len(c.Links) == 0 && len(c.Callbacks) == 0)
 }
 
 // MarshalJSON emits components sub-maps with keys in lexicographic order so
@@ -786,6 +814,9 @@ func (c *Components) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	if err := writeSortedKeys(&buf, &first, "links", c.Links); err != nil {
+		return nil, err
+	}
+	if err := writeSortedKeys(&buf, &first, "callbacks", c.Callbacks); err != nil {
 		return nil, err
 	}
 	buf.WriteByte('}')
