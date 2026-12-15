@@ -5677,6 +5677,9 @@ func TestTemplateToOpenAPIPathExpandSlashed(t *testing.T) {
 		{"/test/{name=test-cases/*}", "/test/test-cases/{test-case}", getParameters([]string{"name"}), []string{"test-case"}, false},
 		{"/test/{test_type.name=test_cases/*}", "/test/test_cases/{testCase}", getParameters([]string{"test_type.name"}), []string{"testCase"}, true},
 		{"/test/{test_type.name=test_cases/*}", "/test/test_cases/{test_case}", getParameters([]string{"test_type.name"}), []string{"test_case"}, false},
+		// Fields with a custom json_name.
+		{"/test/{json_name=test_cases/*}", "/test/test_cases/{testCase}", getParameters([]string{"json_name"}), []string{"testCase"}, true},
+		{"/test/{field_abc.field_newName=test_cases/*}", "/test/test_cases/{testCase}", getParameters([]string{"field_abc.field_newName"}), []string{"testCase"}, true},
 	}
 	reg := descriptor.NewRegistry()
 	reg.SetExpandSlashedPathPatterns(true)
@@ -5835,7 +5838,7 @@ func templateToRegexpMap(path string, reg *descriptor.Registry, fields []*descri
 }
 
 func templateToExpandedPath(path string, reg *descriptor.Registry, fields []*descriptor.Field, msgs []*descriptor.Message, pathParams []descriptor.Parameter) (string, []descriptor.Parameter) {
-	pathParts, pathParams := expandPathPatterns(templateToParts(path, reg, fields, msgs), pathParams, reg)
+	pathParts, pathParams := expandPathPatterns(templateToParts(path, reg, fields, msgs), pathParams, reg, fields, msgs)
 	return partsToOpenAPIPath(pathParts, make(map[string]string)), pathParams
 }
 
