@@ -195,6 +195,53 @@ func TestForwardResponseStream(t *testing.T) {
 	}
 }
 
+// nonFlushingResponseWriter hides the Flush method of the wrapped
+// http.ResponseWriter and has no Unwrap method, so flushing it with
+// http.ResponseController returns http.ErrNotSupported.
+type nonFlushingResponseWriter struct {
+	http.ResponseWriter
+}
+
+func TestForwardResponseStreamFlushNotSupported(t *testing.T) {
+	var calls int
+	recv := func() (proto.Message, error) {
+		calls++
+		switch calls {
+		case 1:
+			return &pb.SimpleMessage{Id: "One"}, nil
+		case 2:
+			return &pb.SimpleMessage{Id: "Two"}, nil
+		default:
+			return nil, io.EOF
+		}
+	}
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+	marshaler := &runtime.JSONPb{}
+	req := httptest.NewRequest("GET", "http://example.com/foo", nil)
+	resp := httptest.NewRecorder()
+
+	runtime.ForwardResponseStream(ctx, runtime.NewServeMux(), marshaler, nonFlushingResponseWriter{resp}, req, recv)
+
+	if calls != 1 {
+		t.Errorf("recv() called %d times, want 1", calls)
+	}
+	result, err := marshaler.Marshal(map[string]interface{}{"result": &pb.SimpleMessage{Id: "One"}})
+	if err != nil {
+		t.Fatalf("marshaler.Marshal() failed %v", err)
+	}
+	errChunk, err := marshaler.Marshal(map[string]proto.Message{
+		"error": status.New(codes.Internal, "unexpected type of web server").Proto(),
+	})
+	if err != nil {
+		t.Fatalf("marshaler.Marshal() failed %v", err)
+	}
+	delimiter := marshaler.Delimiter()
+	want := string(result) + string(delimiter) + string(errChunk) + string(delimiter)
+	if body := resp.Body.String(); body != want {
+		t.Errorf("ForwardResponseStream() = %q want %q", body, want)
+	}
+}
+
 // A custom marshaler implementation, that doesn't implement the delimited interface
 type CustomMarshaler struct {
 	m *runtime.JSONPb
