@@ -685,6 +685,49 @@ rpc CreateUser(CreateUserRequest) returns (User) {
 }
 ```
 
+### Callbacks
+
+If your API calls the client back later, for example to deliver events to a
+webhook URL given in the request, `callbacks` on `openapiv3_operation`
+documents those requests. Each callback is keyed by a name of your choosing
+and lists its `requests`. A request needs an `expression`, the runtime
+expression for the URL it's sent to such as `{$request.body#/callbackUrl}`,
+and a `method`. It can have a `summary`, a `description`, a `request_body`
+and the `responses` the API expects back, written like those of an
+operation. A callback request has no HTTP rule to derive a body from, so its
+`request_body` must list `messages` or `ref` a component request body.
+Requests with the same expression end up in one path item, so they need
+different methods.
+
+Callbacks shared by many operations can be declared under
+`openapiv3_document.components.callbacks` and referenced with `ref`, which
+becomes a `$ref: '#/components/callbacks/<name>'`.
+
+```protobuf
+rpc Subscribe(SubscribeRequest) returns (Subscription) {
+  option (google.api.http) = {post: "/v1/subscriptions", body: "*"};
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+    callbacks: {
+      key: "onEvent"
+      value: {
+        requests: {
+          expression: "{$request.body#/callbackUrl}"
+          method: "POST"
+          request_body: {messages: "example.v1.Event"}
+          responses: {
+            key: "204"
+            value: {description: "The event was received."}
+          }
+        }
+      }
+    }
+  };
+}
+```
+
+The gateway doesn't send these requests: callbacks only document what your
+server does.
+
 ### Server streaming
 
 For server-streaming RPCs, the `grpc-gateway` runtime writes one JSON object

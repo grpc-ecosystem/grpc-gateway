@@ -63,6 +63,11 @@ func buildOperation(b *schemaBuilder, svc *descriptor.Service, tag string, m *de
 				return nil, fmt.Errorf("openapiv3 operation %s.%s: %w", svc.GetName(), m.GetName(), err)
 			}
 		}
+		callbacks, err := buildCallbacks(b, o.GetCallbacks())
+		if err != nil {
+			return nil, fmt.Errorf("openapiv3 operation %s.%s: %w", svc.GetName(), m.GetName(), err)
+		}
+		op.Callbacks = callbacks
 		if o.GetOperationId() != "" && bindingIdx > 0 {
 			// Suffix additional bindings like the default ID so the
 			// operationId stays unique.
@@ -677,20 +682,171 @@ func buildComponentRequestBodies(b *schemaBuilder, bodies map[string]*options.Re
 		if o.GetRef() != "" {
 			return nil, fmt.Errorf("%s: ref is not allowed on a component request body", label)
 		}
-		if len(o.GetMessages()) == 0 {
-			return nil, fmt.Errorf("%s: messages is required", label)
-		}
-		s, err := annotatedMessagesSchema(b, label, o.GetMessages())
+		body, err := convertRequestBody(b, label, o)
 		if err != nil {
 			return nil, err
 		}
-		out[name] = &RequestBody{
-			Description: o.GetDescription(),
-			Content:     map[string]*MediaType{"application/json": {Schema: s}},
-			Required:    true,
-		}
+		out[name] = body
 	}
 	return out, nil
+}
+
+// convertRequestBody converts a request body that isn't derived from a
+// binding, so it must name the messages it holds.
+func convertRequestBody(b *schemaBuilder, label string, o *options.RequestBody) (*RequestBody, error) {
+	if len(o.GetMessages()) == 0 {
+		return nil, fmt.Errorf("%s: messages is required", label)
+	}
+	s, err := annotatedMessagesSchema(b, label, o.GetMessages())
+	if err != nil {
+		return nil, err
+	}
+	return &RequestBody{
+		Description: o.GetDescription(),
+		Content:     map[string]*MediaType{"application/json": {Schema: s}},
+		Required:    true,
+	}, nil
+}
+
+// buildCallbacks converts the callbacks of an operation annotation. A
+// callback either sets ref, naming an entry of the document's
+// components.callbacks, or lists its requests inline.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#operationCallbacks
+func buildCallbacks(b *schemaBuilder, callbacks map[string]*options.Callback) (map[string]*CallbackRef, error) {
+	if len(callbacks) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]*CallbackRef, len(callbacks))
+	// Sorted so errors and schema registration don't depend on map order.
+	for _, name := range slices.Sorted(maps.Keys(callbacks)) {
+		label := fmt.Sprintf("callbacks[%q]", name)
+		if !componentNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("%s: name may only contain letters, digits, \".\", \"-\" and \"_\"", label)
+		}
+		c := callbacks[name]
+		if ref := c.GetRef(); ref != "" {
+			if len(c.GetRequests()) > 0 {
+				return nil, fmt.Errorf("%s: ref %q can't be combined with requests", label, ref)
+			}
+			if b.doc.Components.Callbacks[ref] == nil {
+				return nil, fmt.Errorf("%s: references undeclared component callback %q; add it to openapiv3_document.components.callbacks", label, ref)
+			}
+			out[name] = &CallbackRef{Ref: "#/components/callbacks/" + ref}
+			continue
+		}
+		v, err := convertCallback(b, label, c)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = &CallbackRef{Value: v}
+	}
+	return out, nil
+}
+
+// buildComponentCallbacks converts the reusable callbacks of a
+// document-level Components annotation. Each entry is checked like an
+// operation callback and can't be a reference itself.
+func buildComponentCallbacks(b *schemaBuilder, callbacks map[string]*options.Callback) (map[string]Callback, error) {
+	if len(callbacks) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]Callback, len(callbacks))
+	// Sorted so errors and schema registration don't depend on map order.
+	for _, name := range slices.Sorted(maps.Keys(callbacks)) {
+		label := fmt.Sprintf("callbacks[%q]", name)
+		if !componentNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("%s: name may only contain letters, digits, \".\", \"-\" and \"_\"", label)
+		}
+		c := callbacks[name]
+		if c.GetRef() != "" {
+			return nil, fmt.Errorf("%s: ref is not allowed on a component callback", label)
+		}
+		v, err := convertCallback(b, label, c)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = v
+	}
+	return out, nil
+}
+
+// convertCallback converts the requests of an inline callback into path
+// items keyed by their runtime expression. Requests sharing an expression
+// end up in one path item, so they need different methods.
+func convertCallback(b *schemaBuilder, label string, c *options.Callback) (Callback, error) {
+	if len(c.GetRequests()) == 0 {
+		return nil, fmt.Errorf("%s: requests is required", label)
+	}
+	// Links in the callback responses are reported under the callback.
+	scope := b.linkScope
+	defer func() { b.linkScope = scope }()
+	out := make(Callback)
+	seen := make(map[string]bool)
+	for i, r := range c.GetRequests() {
+		rlabel := fmt.Sprintf("%s.requests[%d]", label, i)
+		expr := r.GetExpression()
+		if expr == "" {
+			return nil, fmt.Errorf("%s: expression is required", rlabel)
+		}
+		if r.GetMethod() == "" {
+			return nil, fmt.Errorf("%s: method is required", rlabel)
+		}
+		method := strings.ToUpper(r.GetMethod())
+		if !isPathItemMethod(method) {
+			return nil, fmt.Errorf("%s: method %q isn't one OpenAPI can describe", rlabel, r.GetMethod())
+		}
+		key := method + " " + expr
+		if seen[key] {
+			return nil, fmt.Errorf("%s: another request already uses %s %q", rlabel, method, expr)
+		}
+		seen[key] = true
+		op := &Operation{
+			Summary:     r.GetSummary(),
+			Description: r.GetDescription(),
+		}
+		if rb := r.GetRequestBody(); rb != nil {
+			body, err := callbackRequestBody(b, rlabel+".request_body", rb)
+			if err != nil {
+				return nil, err
+			}
+			op.RequestBody = body
+		}
+		if len(r.GetResponses()) > 0 {
+			b.linkScope = fmt.Sprintf("%s: %s", scope, rlabel)
+			op.Responses = NewResponses()
+			if err := applyResponseOverrides(b, op.Responses, r.GetResponses()); err != nil {
+				return nil, fmt.Errorf("%s.%w", rlabel, err)
+			}
+		}
+		item := out[expr]
+		if item == nil {
+			item = &PathItem{}
+			out[expr] = item
+		}
+		item.SetOperation(method, op)
+	}
+	return out, nil
+}
+
+// callbackRequestBody converts the request body of a callback request,
+// either a ref to an entry of the document's components.request_bodies or
+// an inline body naming its messages.
+func callbackRequestBody(b *schemaBuilder, label string, o *options.RequestBody) (*RequestBodyRef, error) {
+	if name := o.GetRef(); name != "" {
+		if requestBodySetsInlineFields(o) {
+			return nil, fmt.Errorf("%s: ref %q can't be combined with other fields", label, name)
+		}
+		if b.doc.Components.RequestBodies[name] == nil {
+			return nil, fmt.Errorf("%s: references undeclared component request body %q; add it to openapiv3_document.components.request_bodies", label, name)
+		}
+		return &RequestBodyRef{Ref: "#/components/requestBodies/" + name}, nil
+	}
+	body, err := convertRequestBody(b, label, o)
+	if err != nil {
+		return nil, err
+	}
+	return &RequestBodyRef{Value: body}, nil
 }
 
 // requestBodySetsInlineFields reports whether o sets any field besides ref.
