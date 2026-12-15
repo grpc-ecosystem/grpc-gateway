@@ -1690,3 +1690,124 @@ func TestDuplicatePathsInDifferentService(t *testing.T) {
 		return
 	}
 }
+
+func TestApplyTemplateNestedRepeatedPathParam(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		separator string
+		sep       string
+	}{
+		{name: "csv", separator: "csv", sep: `","`},
+		{name: "pipes", separator: "pipes", sep: `"|"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			innerdesc := &descriptorpb.DescriptorProto{
+				Name: proto.String("Inner"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{
+						Name:   proto.String("ids"),
+						Label:  descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(),
+						Type:   descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum(),
+						Number: proto.Int32(1),
+					},
+				},
+			}
+			outerdesc := &descriptorpb.DescriptorProto{
+				Name: proto.String("Outer"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{
+						Name:     proto.String("inner"),
+						Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+						Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+						TypeName: proto.String(".example.Inner"),
+						Number:   proto.Int32(1),
+					},
+				},
+			}
+			meth := &descriptorpb.MethodDescriptorProto{
+				Name:       proto.String("Get"),
+				InputType:  proto.String(".example.Outer"),
+				OutputType: proto.String(".example.Outer"),
+			}
+			svc := &descriptorpb.ServiceDescriptorProto{
+				Name:   proto.String("ExampleService"),
+				Method: []*descriptorpb.MethodDescriptorProto{meth},
+			}
+			fileDesc := &descriptorpb.FileDescriptorProto{
+				Name:        proto.String("example.proto"),
+				Package:     proto.String("example"),
+				Syntax:      proto.String("proto3"),
+				MessageType: []*descriptorpb.DescriptorProto{innerdesc, outerdesc},
+				Service:     []*descriptorpb.ServiceDescriptorProto{svc},
+				Options: &descriptorpb.FileOptions{
+					GoPackage: proto.String("example.com/path/to/example/example.pb;example_pb"),
+				},
+			}
+
+			inner := &descriptor.Message{DescriptorProto: innerdesc}
+			idsField := &descriptor.Field{Message: inner, FieldDescriptorProto: innerdesc.Field[0]}
+			inner.Fields = []*descriptor.Field{idsField}
+			outer := &descriptor.Message{DescriptorProto: outerdesc}
+			innerField := &descriptor.Field{Message: outer, FieldDescriptorProto: outerdesc.Field[0]}
+			outer.Fields = []*descriptor.Field{innerField}
+
+			file := descriptor.File{
+				FileDescriptorProto: fileDesc,
+				GoPkg: descriptor.GoPackage{
+					Path: "example.com/path/to/example/example.pb",
+					Name: "example_pb",
+				},
+				Messages: []*descriptor.Message{inner, outer},
+				Services: []*descriptor.Service{
+					{
+						ServiceDescriptorProto: svc,
+						Methods: []*descriptor.Method{
+							{
+								MethodDescriptorProto: meth,
+								RequestType:           outer,
+								ResponseType:          outer,
+								Bindings: []*descriptor.Binding{
+									{
+										HTTPMethod: "GET",
+										PathTmpl:   compilePath(t, "/v1/{inner.ids}"),
+										PathParams: []descriptor.Parameter{
+											{
+												FieldPath: descriptor.FieldPath([]descriptor.FieldPathComponent{
+													{Name: "inner", Target: innerField},
+													{Name: "ids", Target: idsField},
+												}),
+												Target: idsField,
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			}
+
+			reg := descriptor.NewRegistry()
+			if err := reg.SetRepeatedPathParamSeparator(tc.separator); err != nil {
+				t.Fatalf("reg.SetRepeatedPathParamSeparator(%q) failed with %v; want success", tc.separator, err)
+			}
+			got, err := applyTemplate(param{File: crossLinkFixture(&file), RegisterFuncSuffix: "Handler"}, reg)
+			if err != nil {
+				t.Fatalf("applyTemplate(...) failed with %v; want success", err)
+			}
+			if _, err := format.Source([]byte(got)); err != nil {
+				t.Fatalf("format.Source(applyTemplate(...)) failed with %v; want success\n%s", err, got)
+			}
+
+			// The value of a repeated path parameter is a list joined by the
+			// separator, and must be split the same way as for a top-level one.
+			want := "runtime.StringSlice(val, " + tc.sep + ")"
+			if n := strings.Count(got, want); n != 2 {
+				t.Errorf("applyTemplate(...) contains %q %d times; want 2 (remote and local handler)\n%s", want, n, got)
+			}
+			if strings.Contains(got, `runtime.PopulateFieldFromPath(&protoReq, "inner.ids", val)`) {
+				t.Errorf("applyTemplate(...) populates %q with the whole unsplit value\n%s", "inner.ids", got)
+			}
+		})
+	}
+}
