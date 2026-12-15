@@ -95,8 +95,8 @@ Having different unmarshaling options per Content-Type is as easy as configuring
 ```go
 mux := runtime.NewServeMux(
 	runtime.WithMarshalerOption("application/json+strict", &runtime.JSONPb{
-		UnmarshalOptions: &protojson.UnmarshalOptions{
-			DiscardUnknown: false, // explicit "false", &protojson.UnmarshalOptions{} would have the same effect
+		UnmarshalOptions: protojson.UnmarshalOptions{
+			DiscardUnknown: false, // explicit "false", protojson.UnmarshalOptions{} would have the same effect
 		},
 	}),
 )
@@ -346,7 +346,7 @@ Define the `setStatus` function to handle specific response types:
 
 ```go
 func setStatus(ctx context.Context, w http.ResponseWriter, m protoreflect.ProtoMessage) error {
-  switch v := m.(type) {
+  switch m.(type) {
   case *pb.CreateUserResponse:
     w.WriteHeader(http.StatusCreated)
   }
@@ -359,7 +359,7 @@ Define the `responseEnvelope` function to rewrite the response to a different ty
 
 ```go
 func responseEnvelope(_ context.Context, response proto.Message) (interface{}, error) {
-  switch v := response.(type) {
+  switch response.(type) {
   case *pb.CreateUserResponse:
     // wrap the response in a custom structure
     return map[string]any{
@@ -401,7 +401,7 @@ mux := runtime.NewServeMux(
 
 The signature of the handler is much more rigid because we need to know the structure of the error payload to properly encode the "chunk" schema into an OpenAPI spec.
 
-So the function must return a `*runtime.StreamError`. The handler can choose to omit some fields and can filter/transform the original error, such as stripping stack traces from error messages.
+So the function must return a `*status.Status`. The handler can choose to omit some fields and can filter/transform the original error, such as stripping stack traces from error messages.
 
 Here's an example custom handler:
 
@@ -409,7 +409,7 @@ Here's an example custom handler:
 // handleStreamError overrides default behavior for computing an error
 // message for a server stream.
 //
-// It uses a default "502 Bad Gateway" HTTP code, only emits "safe"
+// It uses a default "500 Internal Server Error" HTTP code, only emits "safe"
 // messages and does not set the details field (so it will
 // be omitted from the resulting JSON object that is sent to client).
 func handleStreamError(ctx context.Context, err error) *status.Status {
@@ -421,14 +421,14 @@ func handleStreamError(ctx context.Context, err error) *status.Status {
 		msg = s.Message()
 		// see if error details include "safe" message to send
 		// to external callers
-		for _, msg := range s.Details() {
-			if safe, ok := msg.(*SafeMessage); ok {
+		for _, d := range s.Details() {
+			if safe, ok := d.(*SafeMessage); ok {
 				msg = safe.Text
 				break
 			}
 		}
 	}
-	return status.Errorf(code, msg)
+	return status.New(code, msg)
 }
 ```
 
