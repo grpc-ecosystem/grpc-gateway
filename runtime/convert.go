@@ -166,9 +166,53 @@ func Float32Slice(val, sep string) ([]float32, error) {
 	return values, nil
 }
 
+// parseInt parses a signed integer value the way the proto3 JSON mapping
+// does: an optional minus sign followed by either a single zero or a non-zero
+// digit and any digits. strconv.ParseInt additionally accepts a leading plus
+// ("+1") and leading zeroes ("010", "-01"), which protojson (and so the
+// request body and backend) rejects. Reject those so a value bound from a
+// query or path parameter can't differ from the same value sent in the body,
+// matching parseFloat above.
+func parseInt(val string, bitSize int) (int64, error) {
+	if !isJSONInteger(val) {
+		return 0, fmt.Errorf("invalid syntax %q", val)
+	}
+	// A JSON integer is always a valid ParseInt input, so ParseInt only
+	// fails here when the value is out of range for bitSize.
+	return strconv.ParseInt(val, 10, bitSize)
+}
+
+// parseUint is parseInt for unsigned values. strconv.ParseUint already
+// rejects a sign prefix, so this only adds the leading-zero check ("010")
+// that protojson applies.
+func parseUint(val string, bitSize int) (uint64, error) {
+	if strings.HasPrefix(val, "-") || !isJSONInteger(val) {
+		return 0, fmt.Errorf("invalid syntax %q", val)
+	}
+	return strconv.ParseUint(val, 10, bitSize)
+}
+
+// isJSONInteger reports whether val is a JSON number's integer part as
+// defined by RFC 7159 section 6, with nothing after it: an optional minus
+// sign, then either a single zero or a non-zero digit followed by any digits.
+func isJSONInteger(val string) bool {
+	s := strings.TrimPrefix(val, "-")
+	switch {
+	case s == "":
+		return false
+	case s[0] == '0':
+		return len(s) == 1
+	case '1' <= s[0] && s[0] <= '9':
+		rest, _ := scanDigits(s)
+		return rest == ""
+	default:
+		return false
+	}
+}
+
 // Int64 converts the given string representation of an integer into int64.
 func Int64(val string) (int64, error) {
-	return strconv.ParseInt(val, 10, 64)
+	return parseInt(val, 64)
 }
 
 // Int64Slice converts 'val' where individual integers are separated by
@@ -188,7 +232,7 @@ func Int64Slice(val, sep string) ([]int64, error) {
 
 // Int32 converts the given string representation of an integer into int32.
 func Int32(val string) (int32, error) {
-	i, err := strconv.ParseInt(val, 10, 32)
+	i, err := parseInt(val, 32)
 	if err != nil {
 		return 0, err
 	}
@@ -212,7 +256,7 @@ func Int32Slice(val, sep string) ([]int32, error) {
 
 // Uint64 converts the given string representation of an integer into uint64.
 func Uint64(val string) (uint64, error) {
-	return strconv.ParseUint(val, 10, 64)
+	return parseUint(val, 64)
 }
 
 // Uint64Slice converts 'val' where individual integers are separated by
@@ -232,7 +276,7 @@ func Uint64Slice(val, sep string) ([]uint64, error) {
 
 // Uint32 converts the given string representation of an integer into uint32.
 func Uint32(val string) (uint32, error) {
-	i, err := strconv.ParseUint(val, 10, 32)
+	i, err := parseUint(val, 32)
 	if err != nil {
 		return 0, err
 	}

@@ -293,7 +293,7 @@ func populateMapField(fieldDescriptor protoreflect.FieldDescriptor, mp protorefl
 		return fmt.Errorf("more than one value provided for key %q in map %q", values[0], fieldDescriptor.FullName())
 	}
 
-	key, err := parseField(fieldDescriptor.MapKey(), values[0])
+	key, err := parseMapKey(fieldDescriptor.MapKey(), values[0])
 	if err != nil {
 		return fmt.Errorf("parsing map key %q: %w", fieldDescriptor.FullName().Name(), err)
 	}
@@ -358,6 +358,20 @@ func populateKeyValueListField(fieldDescriptor protoreflect.FieldDescriptor, lis
 }
 
 func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (protoreflect.Value, error) {
+	return parseFieldValue(fieldDescriptor, value, false)
+}
+
+// parseMapKey parses a map key. Unlike a field value, an integer map key is
+// not tightened to the JSON number grammar: protojson reads map keys with
+// strconv.ParseInt/ParseUint directly rather than through that grammar, so
+// "010" is a valid key for an integer-keyed map in a request body even though
+// it is not a valid integer value, and the same spelling must bind from a
+// query parameter.
+func parseMapKey(fieldDescriptor protoreflect.FieldDescriptor, value string) (protoreflect.Value, error) {
+	return parseFieldValue(fieldDescriptor, value, true)
+}
+
+func parseFieldValue(fieldDescriptor protoreflect.FieldDescriptor, value string, isMapKey bool) (protoreflect.Value, error) {
 	switch fieldDescriptor.Kind() {
 	case protoreflect.BoolKind:
 		v, err := strconv.ParseBool(value)
@@ -376,7 +390,7 @@ func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (pro
 		// Look for enum by name
 		v := enum.Descriptor().Values().ByName(protoreflect.Name(value))
 		if v == nil {
-			i, err := strconv.ParseInt(value, 10, 32)
+			i, err := parseInt(value, 32)
 			if err != nil {
 				return protoreflect.Value{}, fmt.Errorf("%q is not a valid value", value)
 			}
@@ -393,25 +407,25 @@ func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (pro
 		}
 		return protoreflect.ValueOfEnum(v.Number()), nil
 	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
-		v, err := strconv.ParseInt(value, 10, 32)
+		v, err := parseIntField(value, 32, isMapKey)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 		return protoreflect.ValueOfInt32(int32(v)), nil
 	case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
-		v, err := strconv.ParseInt(value, 10, 64)
+		v, err := parseIntField(value, 64, isMapKey)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 		return protoreflect.ValueOfInt64(v), nil
 	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
-		v, err := strconv.ParseUint(value, 10, 32)
+		v, err := parseUintField(value, 32, isMapKey)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 		return protoreflect.ValueOfUint32(uint32(v)), nil
 	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
-		v, err := strconv.ParseUint(value, 10, 64)
+		v, err := parseUintField(value, 64, isMapKey)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
@@ -441,6 +455,23 @@ func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (pro
 	default:
 		panic(fmt.Sprintf("unknown field kind: %v", fieldDescriptor.Kind()))
 	}
+}
+
+// parseIntField parses a signed integer field value, or a map key when
+// isMapKey is set; see parseMapKey for why keys keep the strconv spellings.
+func parseIntField(value string, bitSize int, isMapKey bool) (int64, error) {
+	if isMapKey {
+		return strconv.ParseInt(value, 10, bitSize)
+	}
+	return parseInt(value, bitSize)
+}
+
+// parseUintField is parseIntField for unsigned values.
+func parseUintField(value string, bitSize int, isMapKey bool) (uint64, error) {
+	if isMapKey {
+		return strconv.ParseUint(value, 10, bitSize)
+	}
+	return parseUint(value, bitSize)
 }
 
 // fieldMaskPathToSnakeCase converts a single google.protobuf.FieldMask path
@@ -507,25 +538,25 @@ func parseMessage(msgDescriptor protoreflect.MessageDescriptor, value string) (p
 		}
 		msg = wrapperspb.Float(float32(v))
 	case "google.protobuf.Int64Value":
-		v, err := strconv.ParseInt(value, 10, 64)
+		v, err := parseInt(value, 64)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 		msg = wrapperspb.Int64(v)
 	case "google.protobuf.Int32Value":
-		v, err := strconv.ParseInt(value, 10, 32)
+		v, err := parseInt(value, 32)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 		msg = wrapperspb.Int32(int32(v))
 	case "google.protobuf.UInt64Value":
-		v, err := strconv.ParseUint(value, 10, 64)
+		v, err := parseUint(value, 64)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 		msg = wrapperspb.UInt64(v)
 	case "google.protobuf.UInt32Value":
-		v, err := strconv.ParseUint(value, 10, 32)
+		v, err := parseUint(value, 32)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}

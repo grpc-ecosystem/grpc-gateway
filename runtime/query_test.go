@@ -640,6 +640,102 @@ func TestPopulateParameters(t *testing.T) {
 			},
 		},
 		{
+			// Reject a leading plus on an integer; proto3 JSON allows only a
+			// leading minus, as for floats above.
+			values: url.Values{
+				"int64_value": {"+1"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "int64_value": invalid syntax "+1"`),
+		},
+		{
+			// Reject leading zeroes on an integer.
+			values: url.Values{
+				"int64_value": {"010"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "int64_value": invalid syntax "010"`),
+		},
+		{
+			// Reject leading zeroes after a minus sign.
+			values: url.Values{
+				"int32_value": {"-01"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "int32_value": invalid syntax "-01"`),
+		},
+		{
+			// Reject leading zeroes on an unsigned integer.
+			values: url.Values{
+				"uint32_value": {"010"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "uint32_value": invalid syntax "010"`),
+		},
+		{
+			// Reject a leading plus on an unsigned integer.
+			values: url.Values{
+				"uint64_value": {"+1"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "uint64_value": invalid syntax "+1"`),
+		},
+		{
+			// Reject leading zeroes on an integer wrapper value.
+			values: url.Values{
+				"wrapper_int64_value": {"010"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "wrapper_int64_value": invalid syntax "010"`),
+		},
+		{
+			// Reject leading zeroes on a numeric enum value.
+			values: url.Values{
+				"enum_value": {"01"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "enum_value": "01" is not a valid value`),
+		},
+		{
+			// Reject leading zeroes on an integer map value.
+			values: url.Values{
+				"map_value2[key]": {"010"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing map value "map_value2": invalid syntax "010"`),
+		},
+		{
+			// An integer map key is not tightened: protojson reads map keys
+			// with strconv directly, so "010" is a valid key in a body and
+			// must bind from a query parameter too.
+			values: url.Values{
+				"map_value3[010]": {"value"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				MapValue3: map[int32]string{10: "value"},
+			},
+		},
+		{
+			// A leading plus on a signed integer map key binds for the same
+			// reason.
+			values: url.Values{
+				"map_value5[+1]": {"value"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				MapValue5: map[int64]string{1: "value"},
+			},
+		},
+		{
 			// Reject the map syntax on a repeated field instead of binding the
 			// bracket content as an extra element (["a"], not ["0", "a"]).
 			values: url.Values{

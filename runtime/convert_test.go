@@ -344,6 +344,105 @@ func TestConvertFloatJSONNumberSyntax(t *testing.T) {
 	}
 }
 
+// Integer query and path parameters must accept exactly the spellings the
+// proto3 JSON mapping accepts, so that a value bound from a URL can't differ
+// from the same value sent in the request body.
+func TestConvertIntJSONNumberSyntax(t *testing.T) {
+	specs := []struct {
+		name            string
+		input           string
+		output          int64
+		wanterrSigned   bool
+		wanterrUnsigned bool
+	}{
+		// Accepted: a single zero, or a non-zero digit followed by any digits,
+		// with a leading minus for signed values.
+		{name: "zero", input: "0", output: 0},
+		{name: "integer", input: "5", output: 5},
+		{name: "trailing zero", input: "10", output: 10},
+		{name: "negative integer", input: "-5", output: -5, wanterrUnsigned: true},
+		{name: "negative zero", input: "-0", output: 0, wanterrUnsigned: true},
+
+		// Rejected: everything strconv.ParseInt/ParseUint accept that
+		// protojson does not.
+		{name: "leading plus not accepted", input: "+1", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "plus zero not accepted", input: "+0", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "leading zeroes not accepted", input: "010", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "leading zero not accepted", input: "01", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "double zero not accepted", input: "00", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "negative leading zeroes not accepted", input: "-01", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "negative double zero not accepted", input: "-00", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "hex not accepted", input: "0x10", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "underscores not accepted", input: "1_0", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "fraction not accepted", input: "1.0", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "exponent not accepted", input: "1e2", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "empty string not accepted", input: "", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "bare minus not accepted", input: "-", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "bare plus not accepted", input: "+", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "leading space not accepted", input: " 1", wanterrSigned: true, wanterrUnsigned: true},
+		{name: "trailing space not accepted", input: "1 ", wanterrSigned: true, wanterrUnsigned: true},
+	}
+
+	// Every integer entry point goes through the same parser, so hold them
+	// all to the same table. The outputs above fit in both 32 and 64 bits.
+	parsers := []struct {
+		name     string
+		unsigned bool
+		parse    func(string) (int64, error)
+	}{
+		{name: "Int64", parse: runtime.Int64},
+		{name: "Int32", parse: func(s string) (int64, error) {
+			v, err := runtime.Int32(s)
+			return int64(v), err
+		}},
+		{name: "Int64Value", parse: func(s string) (int64, error) {
+			v, err := runtime.Int64Value(s)
+			return v.GetValue(), err
+		}},
+		{name: "Int32Value", parse: func(s string) (int64, error) {
+			v, err := runtime.Int32Value(s)
+			return int64(v.GetValue()), err
+		}},
+		{name: "Uint64", unsigned: true, parse: func(s string) (int64, error) {
+			v, err := runtime.Uint64(s)
+			return int64(v), err
+		}},
+		{name: "Uint32", unsigned: true, parse: func(s string) (int64, error) {
+			v, err := runtime.Uint32(s)
+			return int64(v), err
+		}},
+		{name: "UInt64Value", unsigned: true, parse: func(s string) (int64, error) {
+			v, err := runtime.UInt64Value(s)
+			return int64(v.GetValue()), err
+		}},
+		{name: "UInt32Value", unsigned: true, parse: func(s string) (int64, error) {
+			v, err := runtime.UInt32Value(s)
+			return int64(v.GetValue()), err
+		}},
+	}
+
+	for _, spec := range specs {
+		for _, parser := range parsers {
+			t.Run(parser.name+"/"+spec.name, func(t *testing.T) {
+				wanterr := spec.wanterrSigned
+				if parser.unsigned {
+					wanterr = spec.wanterrUnsigned
+				}
+				got, err := parser.parse(spec.input)
+				switch {
+				case err != nil && !wanterr:
+					t.Errorf("got error %v, want nil", err)
+				case err == nil && wanterr:
+					t.Errorf("got %v, want an error", got)
+				case wanterr:
+				case got != spec.output:
+					t.Errorf("got %v, want %v", got, spec.output)
+				}
+			})
+		}
+	}
+}
+
 func TestConvertInt64Slice(t *testing.T) {
 	specs := []struct {
 		name    string
@@ -357,7 +456,7 @@ func TestConvertInt64Slice(t *testing.T) {
 		{name: "invalid element", input: "1,notanint", sep: ",", wanterr: true},
 		{name: "hex not accepted", input: "0x10", sep: ",", wanterr: true},
 		{name: "underscores not accepted", input: "1_0", sep: ",", wanterr: true},
-		{name: "leading zero is decimal not octal", input: "010", sep: ",", output: []int64{10}},
+		{name: "leading zeroes not accepted", input: "010", sep: ",", wanterr: true},
 	}
 	for _, spec := range specs {
 		t.Run(spec.name, func(t *testing.T) {
@@ -388,7 +487,7 @@ func TestConvertInt32Slice(t *testing.T) {
 		{name: "overflows int32", input: "2147483648", sep: ",", wanterr: true},
 		{name: "hex not accepted", input: "0x10", sep: ",", wanterr: true},
 		{name: "underscores not accepted", input: "1_0", sep: ",", wanterr: true},
-		{name: "leading zero is decimal not octal", input: "010", sep: ",", output: []int32{10}},
+		{name: "leading zeroes not accepted", input: "010", sep: ",", wanterr: true},
 	}
 	for _, spec := range specs {
 		t.Run(spec.name, func(t *testing.T) {
@@ -418,7 +517,7 @@ func TestConvertUint64Slice(t *testing.T) {
 		{name: "invalid element", input: "1,-2", sep: ",", wanterr: true},
 		{name: "hex not accepted", input: "0x10", sep: ",", wanterr: true},
 		{name: "underscores not accepted", input: "1_0", sep: ",", wanterr: true},
-		{name: "leading zero is decimal not octal", input: "010", sep: ",", output: []uint64{10}},
+		{name: "leading zeroes not accepted", input: "010", sep: ",", wanterr: true},
 	}
 	for _, spec := range specs {
 		t.Run(spec.name, func(t *testing.T) {
@@ -449,7 +548,7 @@ func TestConvertUint32Slice(t *testing.T) {
 		{name: "overflows uint32", input: "4294967296", sep: ",", wanterr: true},
 		{name: "hex not accepted", input: "0x10", sep: ",", wanterr: true},
 		{name: "underscores not accepted", input: "1_0", sep: ",", wanterr: true},
-		{name: "leading zero is decimal not octal", input: "010", sep: ",", output: []uint32{10}},
+		{name: "leading zeroes not accepted", input: "010", sep: ",", wanterr: true},
 	}
 	for _, spec := range specs {
 		t.Run(spec.name, func(t *testing.T) {
