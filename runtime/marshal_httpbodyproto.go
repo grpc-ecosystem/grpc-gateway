@@ -30,3 +30,27 @@ func (h *HTTPBodyMarshaler) Marshal(v interface{}) ([]byte, error) {
 	}
 	return h.Marshaler.Marshal(v)
 }
+
+// Delimiter returns the delimiter of the default Marshaler if it implements
+// Delimited, otherwise the newline ForwardResponseStream uses for a Marshaler
+// that does not.
+func (h *HTTPBodyMarshaler) Delimiter() []byte {
+	if d, ok := h.Marshaler.(Delimited); ok {
+		return d.Delimiter()
+	}
+	return []byte("\n")
+}
+
+// StreamContentType returns its specified content type in case v is a
+// google.api.HttpBody message, otherwise it will fall back to the default
+// Marshaler's stream content type if it implements StreamContentType, or to
+// its content type if it does not.
+func (h *HTTPBodyMarshaler) StreamContentType(v interface{}) string {
+	if httpBody, ok := v.(*httpbody.HttpBody); ok {
+		return httpBody.GetContentType()
+	}
+	if sct, ok := h.Marshaler.(StreamContentType); ok {
+		return sct.StreamContentType(v)
+	}
+	return h.Marshaler.ContentType(v)
+}

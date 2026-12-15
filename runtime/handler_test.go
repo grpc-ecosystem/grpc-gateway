@@ -375,6 +375,69 @@ func TestForwardResponseStreamCustomMarshaler(t *testing.T) {
 	}
 }
 
+// delimitedStreamMarshaler implements Marshaler, but with the addition of a
+// custom Delimiter and StreamContentType.
+type delimitedStreamMarshaler struct {
+	runtime.Marshaler
+}
+
+func (delimitedStreamMarshaler) Delimiter() []byte                    { return []byte("|") }
+func (delimitedStreamMarshaler) StreamContentType(interface{}) string { return "Stream-Content-Type" }
+
+func TestForwardResponseStreamHTTPBodyMarshaler(t *testing.T) {
+	tests := []struct {
+		name            string
+		marshaler       runtime.Marshaler
+		msgs            []proto.Message
+		wantContentType string
+		wantBody        string
+	}{{
+		name:            "wrapped_delimited_stream_content_type",
+		marshaler:       &runtime.HTTPBodyMarshaler{Marshaler: delimitedStreamMarshaler{&runtime.JSONPb{}}},
+		msgs:            []proto.Message{&pb.SimpleMessage{Id: "One"}, &pb.SimpleMessage{Id: "Two"}},
+		wantContentType: "Stream-Content-Type",
+		wantBody:        `{"result":{"id":"One"}}|{"result":{"id":"Two"}}|`,
+	}, {
+		name:            "wrapped_plain",
+		marshaler:       &runtime.HTTPBodyMarshaler{Marshaler: &CustomMarshaler{&runtime.JSONPb{}}},
+		msgs:            []proto.Message{&pb.SimpleMessage{Id: "One"}, &pb.SimpleMessage{Id: "Two"}},
+		wantContentType: "Custom-Content-Type",
+		wantBody:        "{\"result\":{\"id\":\"One\"}}\n{\"result\":{\"id\":\"Two\"}}\n",
+	}, {
+		name:            "http_body",
+		marshaler:       &runtime.HTTPBodyMarshaler{Marshaler: delimitedStreamMarshaler{&runtime.JSONPb{}}},
+		msgs:            []proto.Message{&httpbody.HttpBody{ContentType: "text/csv", Data: []byte("a,b")}},
+		wantContentType: "text/csv",
+		wantBody:        "a,b|",
+	}}
+
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msgs := tt.msgs
+			recv := func() (proto.Message, error) {
+				if len(msgs) == 0 {
+					return nil, io.EOF
+				}
+				msg := msgs[0]
+				msgs = msgs[1:]
+				return msg, nil
+			}
+			req := httptest.NewRequest("GET", "http://example.com/foo", nil)
+			resp := httptest.NewRecorder()
+
+			runtime.ForwardResponseStream(ctx, runtime.NewServeMux(), tt.marshaler, resp, req, recv)
+
+			if got := resp.Header().Get("Content-Type"); got != tt.wantContentType {
+				t.Errorf("Content-Type %q want %q", got, tt.wantContentType)
+			}
+			if got := resp.Body.String(); got != tt.wantBody {
+				t.Errorf("ForwardResponseStream() = %q want %q", got, tt.wantBody)
+			}
+		})
+	}
+}
+
 func TestForwardResponseMessage(t *testing.T) {
 	msg := &pb.SimpleMessage{Id: "One"}
 	tests := []struct {
