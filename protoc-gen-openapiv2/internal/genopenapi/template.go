@@ -314,9 +314,13 @@ func (c *cycleChecker) Branch() *cycleChecker {
 // If a cycle is discovered, an error is returned, as cyclical data structures are dangerous
 // in query parameters.
 func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, prefix string, reg *descriptor.Registry, pathParams []descriptor.Parameter, body *descriptor.Body, cycle *cycleChecker) (params []openapiParameterObject, err error) {
-	// make sure the parameter is not already listed as a path parameter
+	// make sure the parameter is not already listed as a path parameter.
+	// pathParams are relative to message, so only a single-component path
+	// names field itself. Matching on Target alone would also drop the same
+	// field reached through another path, e.g. "b.id" for a path parameter
+	// "a.id" when a and b share a message type.
 	for _, pathParam := range pathParams {
-		if pathParam.Target == field {
+		if pathParam.Target == field && len(pathParam.FieldPath) <= 1 {
 			return nil, nil
 		}
 	}
@@ -498,13 +502,15 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 	// prevent clobbering adjacent records while recursing.
 	touchedOut := cycle.Branch()
 
+	// Only the path parameters below field apply to its nested fields.
+	nestedPathParams := subPathParams(field.GetName(), pathParams)
 	for _, nestedField := range msg.Fields {
 		if !isVisible(getFieldVisibilityOption(nestedField), reg) {
 			continue
 		}
 
 		fieldName := reg.FieldName(field)
-		p, err := nestedQueryParams(msg, nestedField, prefix+fieldName+".", reg, pathParams, body, touchedOut)
+		p, err := nestedQueryParams(msg, nestedField, prefix+fieldName+".", reg, nestedPathParams, body, touchedOut)
 		if err != nil {
 			return nil, err
 		}

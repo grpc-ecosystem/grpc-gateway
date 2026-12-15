@@ -600,6 +600,12 @@
             "format": "int64"
           },
           {
+            "name": "no.note",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
             "name": "resourceId",
             "in": "query",
             "required": false,
@@ -682,6 +688,12 @@
             "required": false,
             "type": "string",
             "format": "int64"
+          },
+          {
+            "name": "status.note",
+            "in": "query",
+            "required": false,
+            "type": "string"
           },
           {
             "name": "no.progress",

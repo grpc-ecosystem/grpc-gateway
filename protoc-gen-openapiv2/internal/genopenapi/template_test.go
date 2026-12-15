@@ -1110,6 +1110,93 @@ func TestMessageToQueryParametersWithOneOfPathParams(t *testing.T) {
 	}
 }
 
+// TestMessageToQueryParametersWithNestedPathParamOfSharedType checks that a
+// nested path parameter only removes its own field from the query parameters,
+// and not the same field reached through another field of the same message
+// type.
+func TestMessageToQueryParametersWithNestedPathParamOfSharedType(t *testing.T) {
+	msgDescs := []*descriptorpb.DescriptorProto{
+		{
+			Name: proto.String("Address"),
+			Field: []*descriptorpb.FieldDescriptorProto{
+				{
+					Name:   proto.String("id"),
+					Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+					Number: proto.Int32(1),
+				},
+				{
+					Name:   proto.String("city"),
+					Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+					Number: proto.Int32(2),
+				},
+			},
+		},
+		{
+			Name: proto.String("ExampleMessage"),
+			Field: []*descriptorpb.FieldDescriptorProto{
+				{
+					Name:     proto.String("shipping"),
+					Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+					TypeName: proto.String(".example.Address"),
+					Number:   proto.Int32(1),
+				},
+				{
+					Name:     proto.String("billing"),
+					Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+					TypeName: proto.String(".example.Address"),
+					Number:   proto.Int32(2),
+				},
+			},
+		},
+	}
+	reg := descriptor.NewRegistry()
+	err := reg.Load(&pluginpb.CodeGeneratorRequest{
+		ProtoFile: []*descriptorpb.FileDescriptorProto{{
+			SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+			Name:           proto.String("example.proto"),
+			Package:        proto.String("example"),
+			MessageType:    msgDescs,
+			Options: &descriptorpb.FileOptions{
+				GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("failed to load code generator request: %v", err)
+	}
+	message, err := reg.LookupMsg("", ".example.ExampleMessage")
+	if err != nil {
+		t.Fatalf("failed to lookup message: %s", err)
+	}
+	address, err := reg.LookupMsg("", ".example.Address")
+	if err != nil {
+		t.Fatalf("failed to lookup message: %s", err)
+	}
+
+	// The path parameter {shipping.id}.
+	id := address.Fields[0]
+	pathParams := []descriptor.Parameter{{
+		FieldPath: descriptor.FieldPath{
+			{Name: "shipping", Target: message.Fields[0]},
+			{Name: "id", Target: id},
+		},
+		Target: id,
+	}}
+
+	params, err := messageToQueryParameters(message, reg, pathParams, nil, "")
+	if err != nil {
+		t.Fatalf("failed to convert message to query parameters: %s", err)
+	}
+	var names []string
+	for _, p := range params {
+		names = append(names, p.Name)
+	}
+	want := []string{"shipping.city", "billing.id", "billing.city"}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("got query parameters %q, want %q", names, want)
+	}
+}
+
 // TestMessageToQueryParametersNoRecursive, is a check that cyclical references between messages
 // are not falsely detected given previous known edge-cases.
 func TestMessageToQueryParametersNoRecursive(t *testing.T) {

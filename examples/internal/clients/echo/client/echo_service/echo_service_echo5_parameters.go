@@ -94,6 +94,9 @@ type EchoServiceEcho5Params struct {
 	// ResourceID.
 	ResourceID *string
 
+	// StatusNote.
+	StatusNote *string
+
 	// StatusProgress.
 	//
 	// Format: int64
@@ -251,6 +254,17 @@ func (o *EchoServiceEcho5Params) SetResourceID(resourceID *string) {
 	o.ResourceID = resourceID
 }
 
+// WithStatusNote adds the statusNote to the echo service echo5 params
+func (o *EchoServiceEcho5Params) WithStatusNote(statusNote *string) *EchoServiceEcho5Params {
+	o.SetStatusNote(statusNote)
+	return o
+}
+
+// SetStatusNote adds the statusNote to the echo service echo5 params
+func (o *EchoServiceEcho5Params) SetStatusNote(statusNote *string) {
+	o.StatusNote = statusNote
+}
+
 // WithStatusProgress adds the statusProgress to the echo service echo5 params
 func (o *EchoServiceEcho5Params) WithStatusProgress(statusProgress *string) *EchoServiceEcho5Params {
 	o.SetStatusProgress(statusProgress)
@@ -406,6 +420,23 @@ func (o *EchoServiceEcho5Params) WriteToRequest(r runtime.ClientRequest, reg str
 		if qResourceID != "" {
 
 			if err := r.SetQueryParam("resourceId", qResourceID); err != nil {
+				return err
+			}
+		}
+	}
+
+	if o.StatusNote != nil {
+
+		// query param status.note
+		var qrStatusNote string
+
+		if o.StatusNote != nil {
+			qrStatusNote = *o.StatusNote
+		}
+		qStatusNote := qrStatusNote
+		if qStatusNote != "" {
+
+			if err := r.SetQueryParam("status.note", qStatusNote); err != nil {
 				return err
 			}
 		}

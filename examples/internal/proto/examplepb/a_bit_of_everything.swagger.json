@@ -1143,6 +1143,18 @@
             "format": "int64"
           },
           {
+            "name": "nestedAnnotation.ok",
+            "description": "DeepEnum description.\n\n - FALSE: FALSE is false.\n - TRUE: TRUE is true.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FALSE",
+              "TRUE"
+            ],
+            "default": "FALSE"
+          },
+          {
             "name": "int64OverrideType",
             "in": "query",
             "required": false,
@@ -1587,6 +1599,13 @@
             "collectionFormat": "multi",
             "minItems": 1,
             "maxItems": 5
+          },
+          {
+            "name": "nestedAnnotation.name",
+            "description": "name is nested field.",
+            "in": "query",
+            "required": false,
+            "type": "string"
           },
           {
             "name": "nestedAnnotation.amount",
