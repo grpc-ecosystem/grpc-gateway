@@ -166,14 +166,22 @@ func Float32Slice(val, sep string) ([]float32, error) {
 	return values, nil
 }
 
-// parseInt parses a signed integer the way the proto3 JSON mapping does.
+// parseInt parses a signed integer the way the proto3 JSON mapping does: a
+// JSON number that denotes an integer.
+//
 // strconv.ParseInt accepts only digits, but proto3 JSON accepts any JSON number
 // that denotes an integer, so in a request body "1e2", "1.0e2" and "5.0" mean
-// 100, 100 and 5. Accept those from a query or path parameter too, so a value
-// bound from a URL can't differ from the same value sent in the body. A value
+// 100, 100 and 5. Accept those from a query or path parameter too. Conversely
+// strconv.ParseInt accepts a leading plus ("+1") and leading zeroes ("010"),
+// which are not JSON numbers and which protojson (and so the request body and
+// the backend) reject. Reject those as well, so a value bound from a query or
+// path parameter can't differ from the same value sent in the body. A value
 // that is not integral ("2.1"), not a JSON number ("0x5", "1_0") or out of
 // range for bitSize is still rejected.
 func parseInt(val string, bitSize int) (int64, error) {
+	if !isJSONNumber(val) {
+		return 0, fmt.Errorf("invalid syntax %q", val)
+	}
 	i, err := strconv.ParseInt(val, 10, bitSize)
 	if err == nil {
 		return i, nil
@@ -190,6 +198,9 @@ func parseInt(val string, bitSize int) (int64, error) {
 // See parseInt; in addition, proto3 JSON accepts negative zero ("-0") for an
 // unsigned field, which strconv.ParseUint does not.
 func parseUint(val string, bitSize int) (uint64, error) {
+	if !isJSONNumber(val) {
+		return 0, fmt.Errorf("invalid syntax %q", val)
+	}
 	u, err := strconv.ParseUint(val, 10, bitSize)
 	if err == nil {
 		return u, nil

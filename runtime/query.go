@@ -293,7 +293,7 @@ func populateMapField(fieldDescriptor protoreflect.FieldDescriptor, mp protorefl
 		return fmt.Errorf("more than one value provided for key %q in map %q", values[0], fieldDescriptor.FullName())
 	}
 
-	key, err := parseField(fieldDescriptor.MapKey(), values[0])
+	key, err := parseMapKey(fieldDescriptor.MapKey(), values[0])
 	if err != nil {
 		return fmt.Errorf("parsing map key %q: %w", fieldDescriptor.FullName().Name(), err)
 	}
@@ -355,6 +355,49 @@ func populateKeyValueListField(fieldDescriptor protoreflect.FieldDescriptor, lis
 	}
 
 	return nil
+}
+
+// parseMapKey parses a map key the way the proto3 JSON mapping does.
+//
+// An integer map key is not a JSON number: it is a JSON object member name, and
+// protojson reads it with strconv.ParseInt or strconv.ParseUint directly rather
+// than through the number grammar (see unmarshalMapKey in
+// google.golang.org/protobuf/encoding/protojson). So where an integer *value*
+// may be spelled "1e2" or "5.0" but not "+1" or "010", an integer *key* is the
+// other way round. Keep a key named in a query parameter in step with the same
+// key in a request body by parsing it the same way.
+//
+// Only integer keys differ; every other kind of key parses as an ordinary
+// field.
+func parseMapKey(fieldDescriptor protoreflect.FieldDescriptor, value string) (protoreflect.Value, error) {
+	switch fieldDescriptor.Kind() {
+	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
+		v, err := strconv.ParseInt(value, 10, 32)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfInt32(int32(v)), nil
+	case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
+		v, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfInt64(v), nil
+	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
+		v, err := strconv.ParseUint(value, 10, 32)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfUint32(uint32(v)), nil
+	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
+		v, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfUint64(v), nil
+	default:
+		return parseField(fieldDescriptor, value)
+	}
 }
 
 func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (protoreflect.Value, error) {
