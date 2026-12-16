@@ -62,7 +62,7 @@ func (j *JSONPb) marshalTo(w io.Writer, v interface{}) error {
 		if err != nil {
 			return err
 		}
-		if j.Indent != "" {
+		if j.Indent != "" && len(buf) > 0 {
 			b := &bytes.Buffer{}
 			if err := json.Indent(b, buf, "", j.Indent); err != nil {
 				return err
