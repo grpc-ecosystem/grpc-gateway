@@ -183,10 +183,14 @@ func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, 
 	deprecated := parentDeprecated || fieldDeprecated(field)
 
 	if field.GetType() == descriptorpb.FieldDescriptorProto_TYPE_MESSAGE &&
-		wellKnownTypeSchema(field.GetTypeName()) == nil {
-		// Non-WKT message: distinguish maps, repeated messages, and regular
-		// nested messages. An unresolved message falls through to the
-		// single-parameter path so the operation stays syntactically valid.
+		!isQueryValueMessage(field.GetTypeName()) {
+		// A message the runtime can't read from a single query value: a
+		// non-WKT message, or google.protobuf.Any or ListValue. The runtime
+		// sets their fields one by one instead ("detail.typeUrl",
+		// "tags.values"), so treat them like any other message. Distinguish
+		// maps, repeated messages, and regular nested messages. An
+		// unresolved message falls through to the single-parameter path so
+		// the operation stays syntactically valid.
 		msg, err := b.reg.LookupMsg("", field.GetTypeName())
 		switch {
 		case err != nil:

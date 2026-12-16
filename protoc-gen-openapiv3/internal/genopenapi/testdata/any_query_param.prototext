@@ -1,0 +1,116 @@
+file_to_generate: "report/v1/report.proto"
+proto_file: {
+  name: "google/protobuf/any.proto"
+  package: "google.protobuf"
+  message_type: {
+    name: "Any"
+    field: {
+      name: "type_url"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "typeUrl"
+    }
+    field: {
+      name: "value"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_BYTES
+      json_name: "value"
+    }
+  }
+  options: {
+    go_package: "google.golang.org/protobuf/types/known/anypb"
+  }
+  syntax: "proto3"
+}
+proto_file: {
+  name: "google/protobuf/struct.proto"
+  package: "google.protobuf"
+  message_type: {
+    name: "Value"
+  }
+  message_type: {
+    name: "ListValue"
+    field: {
+      name: "values"
+      number: 1
+      label: LABEL_REPEATED
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.Value"
+      json_name: "values"
+    }
+  }
+  options: {
+    go_package: "google.golang.org/protobuf/types/known/structpb"
+  }
+  syntax: "proto3"
+}
+proto_file: {
+  name: "report/v1/report.proto"
+  package: "report.v1"
+  dependency: "google/protobuf/any.proto"
+  dependency: "google/protobuf/struct.proto"
+  message_type: {
+    name: "ListReportsRequest"
+    field: {
+      name: "detail"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.Any"
+      json_name: "detail"
+    }
+    field: {
+      name: "details"
+      number: 2
+      label: LABEL_REPEATED
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.Any"
+      json_name: "details"
+    }
+    field: {
+      name: "tags"
+      number: 3
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.ListValue"
+      json_name: "tags"
+    }
+    field: {
+      name: "tag_lists"
+      number: 4
+      label: LABEL_REPEATED
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.ListValue"
+      json_name: "tagLists"
+    }
+  }
+  message_type: {
+    name: "ListReportsResponse"
+    field: {
+      name: "ids"
+      number: 1
+      label: LABEL_REPEATED
+      type: TYPE_STRING
+      json_name: "ids"
+    }
+  }
+  service: {
+    name: "ReportService"
+    method: {
+      name: "ListReports"
+      input_type: ".report.v1.ListReportsRequest"
+      output_type: ".report.v1.ListReportsResponse"
+      options: {
+        [google.api.http]: {
+          get: "/v1/reports"
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "github.com/example/report/v1;reportv1"
+  }
+  syntax: "proto3"
+}
