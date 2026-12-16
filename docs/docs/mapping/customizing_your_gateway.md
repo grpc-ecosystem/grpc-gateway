@@ -187,6 +187,9 @@ if appendCustomHeader {
 }
 ```
 
+Values of binary metadata, whose keys end in `-bin`, may hold arbitrary bytes, so
+they are base64 encoded in the HTTP response headers and trailers.
+
 ## Mutate response messages or set response headers
 
 ### Set HTTP headers

@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -987,6 +988,79 @@ func BenchmarkForwardResponseMessage(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				runtime.ForwardResponseMessage(tc.ctx, mux, marshaler, rec, req, msg)
+			}
+		})
+	}
+}
+
+func TestForwardResponseBinaryMetadata(t *testing.T) {
+	// grpc-go hands the gateway "-bin" metadata already base64 decoded, so these
+	// are arbitrary bytes, several of which cannot appear in an HTTP header.
+	binary := "\x00\x01\r\n\xff"
+	encoded := base64.StdEncoding.EncodeToString([]byte(binary))
+	md := metadata.Pairs("x-token-bin", binary, "x-token-bin", "second", "x-text", "plain")
+	// A hand built metadata.MD, unlike metadata.Pairs, keeps the key's case.
+	md["X-Upper-Bin"] = []string{binary}
+
+	mux := runtime.NewServeMux()
+	renamingMux := runtime.NewServeMux(
+		runtime.WithOutgoingHeaderMatcher(func(key string) (string, bool) { return "H-" + key + "-renamed", true }),
+		runtime.WithOutgoingTrailerMatcher(func(key string) (string, bool) { return "T-" + key + "-renamed", true }),
+	)
+
+	for _, tc := range []struct {
+		name          string
+		mux           *runtime.ServeMux
+		headerPrefix  string
+		trailerPrefix string
+		suffix        string
+	}{
+		{name: "default matchers", mux: mux, headerPrefix: "Grpc-Metadata-", trailerPrefix: "Grpc-Trailer-"},
+		{name: "matchers that rename the key", mux: renamingMux, headerPrefix: "H-", trailerPrefix: "T-", suffix: "-Renamed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx := runtime.NewServerMetadataContext(r.Context(), runtime.ServerMetadata{HeaderMD: md, TrailerMD: md})
+				runtime.ForwardResponseMessage(ctx, tc.mux, &runtime.JSONPb{}, w, r, &pb.SimpleMessage{Id: "foo"})
+			}))
+			defer srv.Close()
+
+			req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+			if err != nil {
+				t.Fatalf("http.NewRequest failed: %v", err)
+			}
+			req.Header.Set("TE", "trailers")
+
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("request failed: %v", err)
+			}
+			defer resp.Body.Close()
+			// Trailers are only populated once the body has been read.
+			if _, err := io.ReadAll(resp.Body); err != nil {
+				t.Fatalf("reading response failed: %v", err)
+			}
+
+			for _, got := range []struct {
+				kind   string
+				header http.Header
+				prefix string
+			}{
+				{kind: "header", header: resp.Header, prefix: tc.headerPrefix},
+				{kind: "trailer", header: resp.Trailer, prefix: tc.trailerPrefix},
+			} {
+				binKey := http.CanonicalHeaderKey(got.prefix + "x-token-bin" + tc.suffix)
+				if want := []string{encoded, base64.StdEncoding.EncodeToString([]byte("second"))}; !reflect.DeepEqual(got.header[binKey], want) {
+					t.Errorf("%s %s = %q, want %q", got.kind, binKey, got.header[binKey], want)
+				}
+				upperKey := http.CanonicalHeaderKey(got.prefix + "x-upper-bin" + tc.suffix)
+				if want := []string{encoded}; !reflect.DeepEqual(got.header[upperKey], want) {
+					t.Errorf("%s %s = %q, want %q", got.kind, upperKey, got.header[upperKey], want)
+				}
+				textKey := http.CanonicalHeaderKey(got.prefix + "x-text" + tc.suffix)
+				if want := []string{"plain"}; !reflect.DeepEqual(got.header[textKey], want) {
+					t.Errorf("%s %s = %q, want %q", got.kind, textKey, got.header[textKey], want)
+				}
 			}
 		})
 	}
