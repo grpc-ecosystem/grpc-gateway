@@ -1606,6 +1606,82 @@ func TestMessageToQueryParametersWithJsonName(t *testing.T) {
 	}
 }
 
+func TestMessageToQueryParametersRequiredFromOpenAPIConfig(t *testing.T) {
+	msgDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("ExampleMessage"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:     proto.String("field_a"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number:   proto.Int32(1),
+				JsonName: proto.String("fieldA"),
+			},
+			{
+				Name:     proto.String("field_b"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number:   proto.Int32(2),
+				JsonName: proto.String("fieldB"),
+			},
+		},
+	}
+	file := &descriptorpb.FileDescriptorProto{
+		SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+		Name:           proto.String("example.proto"),
+		Package:        proto.String("example"),
+		MessageType:    []*descriptorpb.DescriptorProto{msgDesc},
+		Options: &descriptorpb.FileOptions{
+			GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+		},
+	}
+
+	reg := descriptor.NewRegistry()
+	if err := reg.Load(&pluginpb.CodeGeneratorRequest{
+		ProtoFile: []*descriptorpb.FileDescriptorProto{file},
+	}); err != nil {
+		t.Fatalf("failed to load code generator request: %v", err)
+	}
+	if err := reg.RegisterOpenAPIOptions(&openapiconfig.OpenAPIOptions{
+		Message: []*openapiconfig.OpenAPIMessageOption{
+			{
+				Message: "example.ExampleMessage",
+				Option: &openapi_options.Schema{
+					JsonSchema: &openapi_options.JSONSchema{
+						Required: []string{"field_b"},
+					},
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("failed to register OpenAPI options: %v", err)
+	}
+
+	message, err := reg.LookupMsg("", ".example.ExampleMessage")
+	if err != nil {
+		t.Fatalf("failed to lookup message: %s", err)
+	}
+	params, err := messageToQueryParameters(message, reg, []descriptor.Parameter{}, nil, "")
+	if err != nil {
+		t.Fatalf("failed to convert message to query parameters: %s", err)
+	}
+	want := []openapiParameterObject{
+		{
+			Name:     "field_a",
+			In:       "query",
+			Required: false,
+			Type:     "string",
+		},
+		{
+			Name:     "field_b",
+			In:       "query",
+			Required: true,
+			Type:     "string",
+		},
+	}
+	if !reflect.DeepEqual(params, want) {
+		t.Errorf("expected %#v, got %#v", want, params)
+	}
+}
+
 func TestMessageToQueryParametersWellKnownTypes(t *testing.T) {
 	type test struct {
 		MsgDescs          []*descriptorpb.DescriptorProto

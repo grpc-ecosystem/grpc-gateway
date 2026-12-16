@@ -399,7 +399,7 @@
             "name": "id",
             "description": "Id represents the message identifier.",
             "in": "query",
-            "required": false,
+            "required": true,
             "type": "string"
           },
           {
