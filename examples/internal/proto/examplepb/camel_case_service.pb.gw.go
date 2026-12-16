@@ -48,7 +48,7 @@ func request_Camel_CaseService_GetStatus_0(ctx context.Context, marshaler runtim
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "state")
 	}
-	e, err = runtime.Enum(val, CamelStatus_value)
+	e, err = runtime.OpenEnum(val, CamelStatus_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "state", err)
 	}
@@ -71,7 +71,7 @@ func local_request_Camel_CaseService_GetStatus_0(ctx context.Context, marshaler 
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "state")
 	}
-	e, err = runtime.Enum(val, CamelStatus_value)
+	e, err = runtime.OpenEnum(val, CamelStatus_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "state", err)
 	}

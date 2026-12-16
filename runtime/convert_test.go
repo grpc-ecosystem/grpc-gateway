@@ -806,3 +806,62 @@ func TestConvertEnumSlice(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertOpenEnum(t *testing.T) {
+	enumValMap := map[string]int32{"A": 0, "B": 1, "C": 2}
+	specs := []struct {
+		name    string
+		input   string
+		output  int32
+		wanterr bool
+	}{
+		{name: "by name", input: "C", output: 2},
+		{name: "by known numeric value", input: "1", output: 1},
+		{name: "unknown numeric value", input: "9", output: 9},
+		{name: "unknown negative numeric value", input: "-5", output: -5},
+		{name: "unknown name", input: "Z", wanterr: true},
+		{name: "numeric value out of int32 range", input: "2147483648", wanterr: true},
+		{name: "hex numeric not accepted", input: "0x2", wanterr: true},
+	}
+	for _, spec := range specs {
+		t.Run(spec.name, func(t *testing.T) {
+			got, err := runtime.OpenEnum(spec.input, enumValMap)
+			switch {
+			case err != nil && !spec.wanterr:
+				t.Errorf("got error %v, want nil", err)
+			case err == nil && spec.wanterr:
+				t.Errorf("got nil error, want an error")
+			case !spec.wanterr && got != spec.output:
+				t.Errorf("got %v, want %v", got, spec.output)
+			}
+		})
+	}
+}
+
+func TestConvertOpenEnumSlice(t *testing.T) {
+	enumValMap := map[string]int32{"A": 0, "B": 1, "C": 2}
+	specs := []struct {
+		name    string
+		input   string
+		sep     string
+		output  []int32
+		wanterr bool
+	}{
+		{name: "by name", input: "A,C", sep: ",", output: []int32{0, 2}},
+		{name: "known and unknown numeric values", input: "0,9", sep: ",", output: []int32{0, 9}},
+		{name: "unknown name", input: "A,Z", sep: ",", wanterr: true},
+	}
+	for _, spec := range specs {
+		t.Run(spec.name, func(t *testing.T) {
+			got, err := runtime.OpenEnumSlice(spec.input, spec.sep, enumValMap)
+			switch {
+			case err != nil && !spec.wanterr:
+				t.Errorf("got error %v, want nil", err)
+			case err == nil && spec.wanterr:
+				t.Errorf("got nil error, want an error")
+			case !spec.wanterr && !reflect.DeepEqual(got, spec.output):
+				t.Errorf("got %v, want %v", got, spec.output)
+			}
+		})
+	}
+}

@@ -175,7 +175,7 @@ func request_ABitOfEverythingService_Create_0(ctx context.Context, marshaler run
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "enum_value")
 	}
-	e, err = runtime.Enum(val, NumericEnum_value)
+	e, err = runtime.OpenEnum(val, NumericEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "enum_value", err)
 	}
@@ -184,7 +184,7 @@ func request_ABitOfEverythingService_Create_0(ctx context.Context, marshaler run
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "path_enum_value")
 	}
-	e, err = runtime.Enum(val, pathenum.PathEnum_value)
+	e, err = runtime.OpenEnum(val, pathenum.PathEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "path_enum_value", err)
 	}
@@ -193,7 +193,7 @@ func request_ABitOfEverythingService_Create_0(ctx context.Context, marshaler run
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "nested_path_enum_value")
 	}
-	e, err = runtime.Enum(val, pathenum.MessagePathEnum_NestedPathEnum_value)
+	e, err = runtime.OpenEnum(val, pathenum.MessagePathEnum_NestedPathEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "nested_path_enum_value", err)
 	}
@@ -202,7 +202,7 @@ func request_ABitOfEverythingService_Create_0(ctx context.Context, marshaler run
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "enum_value_annotation")
 	}
-	e, err = runtime.Enum(val, NumericEnum_value)
+	e, err = runtime.OpenEnum(val, NumericEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "enum_value_annotation", err)
 	}
@@ -351,7 +351,7 @@ func local_request_ABitOfEverythingService_Create_0(ctx context.Context, marshal
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "enum_value")
 	}
-	e, err = runtime.Enum(val, NumericEnum_value)
+	e, err = runtime.OpenEnum(val, NumericEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "enum_value", err)
 	}
@@ -360,7 +360,7 @@ func local_request_ABitOfEverythingService_Create_0(ctx context.Context, marshal
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "path_enum_value")
 	}
-	e, err = runtime.Enum(val, pathenum.PathEnum_value)
+	e, err = runtime.OpenEnum(val, pathenum.PathEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "path_enum_value", err)
 	}
@@ -369,7 +369,7 @@ func local_request_ABitOfEverythingService_Create_0(ctx context.Context, marshal
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "nested_path_enum_value")
 	}
-	e, err = runtime.Enum(val, pathenum.MessagePathEnum_NestedPathEnum_value)
+	e, err = runtime.OpenEnum(val, pathenum.MessagePathEnum_NestedPathEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "nested_path_enum_value", err)
 	}
@@ -378,7 +378,7 @@ func local_request_ABitOfEverythingService_Create_0(ctx context.Context, marshal
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "enum_value_annotation")
 	}
-	e, err = runtime.Enum(val, NumericEnum_value)
+	e, err = runtime.OpenEnum(val, NumericEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "enum_value_annotation", err)
 	}
@@ -1389,7 +1389,7 @@ func request_ABitOfEverythingService_GetRepeatedQuery_0(ctx context.Context, mar
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "path_repeated_enum_value")
 	}
-	es, err = runtime.EnumSlice(val, ",", NumericEnum_value)
+	es, err = runtime.OpenEnumSlice(val, ",", NumericEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "path_repeated_enum_value", err)
 	}
@@ -1536,7 +1536,7 @@ func local_request_ABitOfEverythingService_GetRepeatedQuery_0(ctx context.Contex
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "path_repeated_enum_value")
 	}
-	es, err = runtime.EnumSlice(val, ",", NumericEnum_value)
+	es, err = runtime.OpenEnumSlice(val, ",", NumericEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "path_repeated_enum_value", err)
 	}
@@ -2155,7 +2155,7 @@ func request_ABitOfEverythingService_CheckExternalPathEnum_0(ctx context.Context
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "value")
 	}
-	e, err = runtime.Enum(val, pathenum.PathEnum_value)
+	e, err = runtime.OpenEnum(val, pathenum.PathEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "value", err)
 	}
@@ -2178,7 +2178,7 @@ func local_request_ABitOfEverythingService_CheckExternalPathEnum_0(ctx context.C
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "value")
 	}
-	e, err = runtime.Enum(val, pathenum.PathEnum_value)
+	e, err = runtime.OpenEnum(val, pathenum.PathEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "value", err)
 	}
@@ -2198,7 +2198,7 @@ func request_ABitOfEverythingService_CheckExternalNestedPathEnum_0(ctx context.C
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "value")
 	}
-	e, err = runtime.Enum(val, pathenum.MessagePathEnum_NestedPathEnum_value)
+	e, err = runtime.OpenEnum(val, pathenum.MessagePathEnum_NestedPathEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "value", err)
 	}
@@ -2221,7 +2221,7 @@ func local_request_ABitOfEverythingService_CheckExternalNestedPathEnum_0(ctx con
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "value")
 	}
-	e, err = runtime.Enum(val, pathenum.MessagePathEnum_NestedPathEnum_value)
+	e, err = runtime.OpenEnum(val, pathenum.MessagePathEnum_NestedPathEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "value", err)
 	}
@@ -2530,7 +2530,7 @@ func request_SnakeEnumService_SnakeEnum_0(ctx context.Context, marshaler runtime
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "who")
 	}
-	e, err = runtime.Enum(val, SnakeCase_0Enum_value)
+	e, err = runtime.OpenEnum(val, SnakeCase_0Enum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "who", err)
 	}
@@ -2539,7 +2539,7 @@ func request_SnakeEnumService_SnakeEnum_0(ctx context.Context, marshaler runtime
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "what")
 	}
-	e, err = runtime.Enum(val, SnakeCaseEnum_value)
+	e, err = runtime.OpenEnum(val, SnakeCaseEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "what", err)
 	}
@@ -2548,7 +2548,7 @@ func request_SnakeEnumService_SnakeEnum_0(ctx context.Context, marshaler runtime
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "where")
 	}
-	e, err = runtime.Enum(val, pathenum.SnakeCaseForImport_value)
+	e, err = runtime.OpenEnum(val, pathenum.SnakeCaseForImport_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "where", err)
 	}
@@ -2571,7 +2571,7 @@ func local_request_SnakeEnumService_SnakeEnum_0(ctx context.Context, marshaler r
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "who")
 	}
-	e, err = runtime.Enum(val, SnakeCase_0Enum_value)
+	e, err = runtime.OpenEnum(val, SnakeCase_0Enum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "who", err)
 	}
@@ -2580,7 +2580,7 @@ func local_request_SnakeEnumService_SnakeEnum_0(ctx context.Context, marshaler r
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "what")
 	}
-	e, err = runtime.Enum(val, SnakeCaseEnum_value)
+	e, err = runtime.OpenEnum(val, SnakeCaseEnum_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "what", err)
 	}
@@ -2589,7 +2589,7 @@ func local_request_SnakeEnumService_SnakeEnum_0(ctx context.Context, marshaler r
 	if !ok {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "where")
 	}
-	e, err = runtime.Enum(val, pathenum.SnakeCaseForImport_value)
+	e, err = runtime.OpenEnum(val, pathenum.SnakeCaseForImport_value)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "where", err)
 	}

@@ -305,6 +305,15 @@ func (p Parameter) convertFuncExpr(opaque bool) (string, error) {
 		}
 	}
 	typ := p.Target.GetType()
+	if typ == descriptorpb.FieldDescriptorProto_TYPE_ENUM && p.Target.Message.File.GetSyntax() == "proto3" {
+		// A proto3 message can only use open enums, which accept numbers
+		// that have no name. runtime.Enum would reject them, although the
+		// same value is accepted in a query parameter or a request body.
+		if p.IsRepeated() {
+			return "runtime.OpenEnumSlice", nil
+		}
+		return "runtime.OpenEnum", nil
+	}
 	conv, ok := tbl[typ]
 	if !ok {
 		conv, ok = wellKnownTypeConv[p.Target.GetTypeName()]

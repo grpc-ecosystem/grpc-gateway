@@ -481,6 +481,38 @@ func EnumSlice(val, sep string, enumValMap map[string]int32) ([]int32, error) {
 	return values, nil
 }
 
+// OpenEnum converts the given string into an int32 that should be type casted
+// into the correct enum proto type, like Enum, for an open (proto3) enum.
+//
+// An open enum keeps numeric values it has no name for, and protojson accepts
+// them in a request body, so unlike Enum it accepts any int32 number rather
+// than only the numbers in enumValMap. A name must still be one of the enum's.
+func OpenEnum(val string, enumValMap map[string]int32) (int32, error) {
+	if e, ok := enumValMap[val]; ok {
+		return e, nil
+	}
+	i, err := Int32(val)
+	if err != nil {
+		return 0, fmt.Errorf("%s is not valid", val)
+	}
+	return i, nil
+}
+
+// OpenEnumSlice converts 'val' where individual enums are separated by 'sep'
+// into a int32 slice, like EnumSlice, for an open (proto3) enum. See OpenEnum.
+func OpenEnumSlice(val, sep string, enumValMap map[string]int32) ([]int32, error) {
+	s := strings.Split(val, sep)
+	values := make([]int32, len(s))
+	for i, v := range s {
+		value, err := OpenEnum(v, enumValMap)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
+	}
+	return values, nil
+}
+
 // Support for google.protobuf.wrappers on top of primitive types
 
 // StringValue well-known type support as wrapper around string type

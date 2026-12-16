@@ -449,7 +449,7 @@ func TestParameterConvertFuncExprPresence(t *testing.T) {
 	}{
 		{name: "proto2 enum", syntax: "proto2", typ: descriptorpb.FieldDescriptorProto_TYPE_ENUM, want: "runtime.Enum"},
 		{name: "proto2 bytes", syntax: "proto2", typ: descriptorpb.FieldDescriptorProto_TYPE_BYTES, want: "runtime.Bytes"},
-		{name: "proto3 optional enum", syntax: "proto3", typ: descriptorpb.FieldDescriptorProto_TYPE_ENUM, proto3Optional: true, want: "runtime.Enum"},
+		{name: "proto3 optional enum", syntax: "proto3", typ: descriptorpb.FieldDescriptorProto_TYPE_ENUM, proto3Optional: true, want: "runtime.OpenEnum"},
 		{name: "proto3 optional bytes", syntax: "proto3", typ: descriptorpb.FieldDescriptorProto_TYPE_BYTES, proto3Optional: true, want: "runtime.Bytes"},
 		{name: "proto3 optional string", syntax: "proto3", typ: descriptorpb.FieldDescriptorProto_TYPE_STRING, proto3Optional: true, want: "runtime.StringP"},
 	} {
@@ -463,6 +463,48 @@ func TestParameterConvertFuncExprPresence(t *testing.T) {
 					Label:          descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
 					Type:           spec.typ.Enum(),
 					Proto3Optional: proto.Bool(spec.proto3Optional),
+				},
+			}
+			param := Parameter{
+				FieldPath: FieldPath{{Name: "value", Target: field}},
+				Target:    field,
+			}
+			got, err := param.ConvertFuncExpr()
+			if err != nil {
+				t.Fatalf("param.ConvertFuncExpr() failed with %v; want success", err)
+			}
+			if got != spec.want {
+				t.Errorf("param.ConvertFuncExpr() = %q; want %q", got, spec.want)
+			}
+		})
+	}
+}
+
+// TestParameterConvertFuncExprEnum checks that enum path parameters of proto3
+// messages, whose enums are open, are converted with runtime.OpenEnum, which
+// accepts numbers that have no name, while other enums keep runtime.Enum.
+func TestParameterConvertFuncExprEnum(t *testing.T) {
+	for _, spec := range []struct {
+		name   string
+		syntax string
+		label  descriptorpb.FieldDescriptorProto_Label
+		want   string
+	}{
+		{name: "proto3 enum", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, want: "runtime.OpenEnum"},
+		{name: "proto3 repeated enum", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED, want: "runtime.OpenEnumSlice"},
+		{name: "proto2 enum", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, want: "runtime.Enum"},
+		{name: "proto2 repeated enum", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED, want: "runtime.EnumSlice"},
+		{name: "editions enum", syntax: "editions", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, want: "runtime.Enum"},
+	} {
+		t.Run(spec.name, func(t *testing.T) {
+			file := &File{FileDescriptorProto: &descriptorpb.FileDescriptorProto{Syntax: proto.String(spec.syntax)}}
+			msg := &Message{File: file, DescriptorProto: &descriptorpb.DescriptorProto{Name: proto.String("Request")}}
+			field := &Field{
+				Message: msg,
+				FieldDescriptorProto: &descriptorpb.FieldDescriptorProto{
+					Name:  proto.String("value"),
+					Label: spec.label.Enum(),
+					Type:  descriptorpb.FieldDescriptorProto_TYPE_ENUM.Enum(),
 				},
 			}
 			param := Parameter{
