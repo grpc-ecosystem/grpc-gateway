@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -1034,5 +1035,60 @@ func TestForwardResponseErrorKeepsSingleServerMetadataHeaders(t *testing.T) {
 				t.Errorf("Grpc-Metadata-Foo = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestForwardResponseMessageEncodesBinaryMetadata(t *testing.T) {
+	// grpc-go decodes a "-bin" value when it reads it off the wire, so what
+	// reaches the gateway is raw bytes. Those cannot travel in an HTTP header:
+	// net/http turns CR and LF into spaces and HTTP/2 drops a value holding
+	// any other control byte, so the value has to be encoded again.
+	binary := "\x00\x01hi\r\n\xff"
+	md := runtime.ServerMetadata{
+		HeaderMD:  metadata.Pairs("x-probe-bin", binary, "x-plain", "ok"),
+		TrailerMD: metadata.Pairs("x-trailer-bin", binary),
+	}
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/v1/x", nil)
+	r.Header.Set("TE", "trailers")
+	ctx := runtime.NewServerMetadataContext(r.Context(), md)
+	runtime.ForwardResponseMessage(ctx, runtime.NewServeMux(), &runtime.JSONPb{}, w, r, &pb.SimpleMessage{Id: "foo"})
+
+	want := base64.RawStdEncoding.EncodeToString([]byte(binary))
+	for _, spec := range []struct{ header, want string }{
+		{"Grpc-Metadata-X-Probe-Bin", want},
+		{"Grpc-Trailer-X-Trailer-Bin", want},
+		{"Grpc-Metadata-X-Plain", "ok"},
+	} {
+		if got := w.Header().Get(spec.header); got != spec.want {
+			t.Errorf("runtime.ForwardResponseMessage(...) wrote %s: %q; want %q", spec.header, got, spec.want)
+		}
+	}
+
+	// What the gateway writes must be what its own incoming side reads back,
+	// so that a value survives a round trip through it.
+	got, err := base64.RawStdEncoding.DecodeString(w.Header().Get("Grpc-Metadata-X-Probe-Bin"))
+	if err != nil {
+		t.Fatalf("decoding the written header failed with %v; want success", err)
+	}
+	if string(got) != binary {
+		t.Errorf("the written header decodes to %q; want %q", got, binary)
+	}
+}
+
+func TestForwardResponseMessageLeavesTextMetadataAlone(t *testing.T) {
+	// A key that merely contains "bin" is not binary metadata.
+	md := runtime.ServerMetadata{HeaderMD: metadata.Pairs("x-binary", "plain", "binx", "plain", "x-bin-y", "plain")}
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/v1/x", nil)
+	ctx := runtime.NewServerMetadataContext(r.Context(), md)
+	runtime.ForwardResponseMessage(ctx, runtime.NewServeMux(), &runtime.JSONPb{}, w, r, &pb.SimpleMessage{Id: "foo"})
+
+	for _, h := range []string{"Grpc-Metadata-X-Binary", "Grpc-Metadata-Binx", "Grpc-Metadata-X-Bin-Y"} {
+		if got := w.Header().Get(h); got != "plain" {
+			t.Errorf("runtime.ForwardResponseMessage(...) wrote %s: %q; want %q", h, got, "plain")
+		}
 	}
 }

@@ -122,10 +122,23 @@ func handleForwardResponseServerMetadata(w http.ResponseWriter, mux *ServeMux, m
 	for k, vs := range md.HeaderMD {
 		if h, ok := mux.outgoingHeaderMatcher(k); ok {
 			for _, v := range vs {
-				w.Header().Add(h, v)
+				w.Header().Add(h, encodeMetadataValue(k, v))
 			}
 		}
 	}
+}
+
+// encodeMetadataValue encodes v for an HTTP header if key names binary
+// metadata. grpc-go decodes a "-bin" value when it reads it off the wire, so
+// what reaches here is raw bytes, which have to be encoded again to travel in
+// a header. The decision is made on the metadata key rather than the HTTP
+// header name, as it is in grpc-go and on the way in, so that a header matcher
+// renaming the key cannot change whether the value is encoded.
+func encodeMetadataValue(key, v string) string {
+	if strings.HasSuffix(strings.ToLower(key), strings.ToLower(metadataHeaderBinarySuffix)) {
+		return encodeBinHeader([]byte(v))
+	}
+	return v
 }
 
 func handleForwardResponseTrailerHeader(w http.ResponseWriter, mux *ServeMux, md ServerMetadata) {
@@ -140,7 +153,7 @@ func handleForwardResponseTrailer(w http.ResponseWriter, mux *ServeMux, md Serve
 	for k, vs := range md.TrailerMD {
 		if h, ok := mux.outgoingTrailerMatcher(k); ok {
 			for _, v := range vs {
-				w.Header().Add(h, v)
+				w.Header().Add(h, encodeMetadataValue(k, v))
 			}
 		}
 	}

@@ -69,6 +69,15 @@ func WithHTTPPathPattern(pattern string) AnnotateContextOption {
 	}
 }
 
+// encodeBinHeader encodes the value of a "-bin" metadata key for an HTTP
+// header, the way grpc-go's encodeMetadataHeader does before putting one on
+// the wire. Raw bytes cannot travel in a header: net/http replaces CR and LF
+// in a value with spaces, and HTTP/2 drops a header whose value holds any
+// other control byte, so an unencoded value is corrupted or lost.
+func encodeBinHeader(v []byte) string {
+	return base64.RawStdEncoding.EncodeToString(v)
+}
+
 func decodeBinHeader(v string) ([]byte, error) {
 	if len(v)%4 == 0 {
 		// Input was padded, or padding was not necessary.
