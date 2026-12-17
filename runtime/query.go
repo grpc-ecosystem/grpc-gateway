@@ -589,9 +589,22 @@ func parseMessage(msgDescriptor protoreflect.MessageDescriptor, value string) (p
 		msg = wrapperspb.Bytes(v)
 	case "google.protobuf.FieldMask":
 		fm := &field_mask.FieldMask{}
-		if value != "" {
-			for _, path := range strings.Split(value, ",") {
-				fm.Paths = append(fm.Paths, fieldMaskPathToSnakeCase(path))
+		// protojson trims the value before deciding that it holds no path, so
+		// trim it here too, rather than reading a blank one as a single empty
+		// path.
+		if paths := strings.TrimSpace(value); paths != "" {
+			for _, path := range strings.Split(paths, ",") {
+				snake := fieldMaskPathToSnakeCase(path)
+				// Unlike protojson, a path already written in snake_case is
+				// accepted, so that both spellings of a field work here. It
+				// still has to be a field path, though: an empty one, as in
+				// "a,,b", or one carrying a space or punctuation would
+				// otherwise reach the backend, which cannot act on it, in a
+				// mask the same request would be refused for in its body.
+				if !protoreflect.FullName(snake).IsValid() {
+					return protoreflect.Value{}, fmt.Errorf("google.protobuf.FieldMask.paths contains invalid path: %q", path)
+				}
+				fm.Paths = append(fm.Paths, snake)
 			}
 		}
 		msg = fm
