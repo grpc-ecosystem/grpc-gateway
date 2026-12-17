@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -987,6 +988,50 @@ func BenchmarkForwardResponseMessage(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				runtime.ForwardResponseMessage(tc.ctx, mux, marshaler, rec, req, msg)
+			}
+		})
+	}
+}
+
+func TestForwardResponseErrorKeepsSingleServerMetadataHeaders(t *testing.T) {
+	t.Parallel()
+	failOption := func(context.Context, http.ResponseWriter, proto.Message) error {
+		return errors.New("forward response option failed")
+	}
+	want := []string{"bar", "baz"}
+	for _, tc := range []struct {
+		name    string
+		forward func(ctx context.Context, mux *runtime.ServeMux, w http.ResponseWriter, req *http.Request)
+	}{
+		{
+			name: "message",
+			forward: func(ctx context.Context, mux *runtime.ServeMux, w http.ResponseWriter, req *http.Request) {
+				runtime.ForwardResponseMessage(ctx, mux, &runtime.JSONPb{}, w, req, &pb.SimpleMessage{Id: "foo"}, failOption)
+			},
+		},
+		{
+			name: "stream",
+			forward: func(ctx context.Context, mux *runtime.ServeMux, w http.ResponseWriter, req *http.Request) {
+				recv := func() (proto.Message, error) { return nil, io.EOF }
+				runtime.ForwardResponseStream(ctx, mux, &runtime.JSONPb{}, w, req, recv, failOption)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := runtime.NewServerMetadataContext(t.Context(), runtime.ServerMetadata{
+				HeaderMD: metadata.Pairs("foo", "bar", "foo", "baz"),
+			})
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/foo", nil)
+			rec := httptest.NewRecorder()
+
+			tc.forward(ctx, runtime.NewServeMux(), rec, req)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Errorf("StatusCode = %d, want %d", rec.Code, http.StatusInternalServerError)
+			}
+			if got := rec.Result().Header.Values("Grpc-Metadata-Foo"); !reflect.DeepEqual(got, want) {
+				t.Errorf("Grpc-Metadata-Foo = %q, want %q", got, want)
 			}
 		})
 	}

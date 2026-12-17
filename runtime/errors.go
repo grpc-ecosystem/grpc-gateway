@@ -150,6 +150,15 @@ func DefaultHTTPErrorHandler(ctx context.Context, mux *ServeMux, marshaler Marsh
 
 	md, ok := ServerMetadataFromContext(ctx)
 	if ok {
+		// ForwardResponseMessage and ForwardResponseStream write the header
+		// metadata before they can fail (a response option, the rewriter or
+		// the marshaler) and hand the error to this handler. Replace those
+		// headers instead of adding every value a second time.
+		for k := range md.HeaderMD {
+			if h, ok := mux.outgoingHeaderMatcher(k); ok {
+				w.Header().Del(h)
+			}
+		}
 		handleForwardResponseServerMetadata(w, mux, md)
 
 		// RFC 7230 https://tools.ietf.org/html/rfc7230#section-4.1.2
