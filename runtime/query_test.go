@@ -89,6 +89,20 @@ func BenchmarkPopulateQueryParameters(b *testing.B) {
 	}
 }
 
+// sameError reports whether got and want carry the same message, treating the
+// two spaces protobuf-go uses in the "proto:" prefix of its own errors as
+// equal. protobuf-go picks between U+0020 and U+00A0 from a hash of the binary
+// deliberately, to discourage comparing its errors as strings; an expectation
+// below that quotes an error from protojson would otherwise pass under one
+// build and fail under another.
+func sameError(got, want error) bool {
+	if got == nil || want == nil {
+		return got == nil && want == nil
+	}
+	unstableSpace := strings.NewReplacer("\u00a0", " ")
+	return unstableSpace.Replace(got.Error()) == unstableSpace.Replace(want.Error())
+}
+
 func TestPopulateParameters(t *testing.T) {
 	timeT := time.Date(2016, time.December, 15, 12, 23, 32, 49, time.UTC)
 	timeStr := timeT.Format(time.RFC3339Nano)
@@ -463,7 +477,7 @@ func TestPopulateParameters(t *testing.T) {
 			},
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
-			wanterr: errors.New("parsing field \"timestamp_value\": proto: (line 1:1): invalid google.protobuf.Timestamp value \"null\""),
+			wanterr: errors.New("parsing field \"timestamp_value\": proto: (line 1:1): invalid google.protobuf.Timestamp value \"null\""),
 		},
 		{
 			// Error on "null"
@@ -504,7 +518,7 @@ func TestPopulateParameters(t *testing.T) {
 			},
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
-			wanterr: errors.New("parsing field \"duration_value\": proto: (line 1:1): invalid google.protobuf.Duration value \"0.0000000001s\""),
+			wanterr: errors.New("parsing field \"duration_value\": proto: (line 1:1): invalid google.protobuf.Duration value \"0.0000000001s\""),
 		},
 		{
 			// The tenth digit is refused even where it changes nothing, as in a
@@ -514,7 +528,7 @@ func TestPopulateParameters(t *testing.T) {
 			},
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
-			wanterr: errors.New("parsing field \"duration_value\": proto: (line 1:1): invalid google.protobuf.Duration value \"1.0000000000s\""),
+			wanterr: errors.New("parsing field \"duration_value\": proto: (line 1:1): invalid google.protobuf.Duration value \"1.0000000000s\""),
 		},
 		{
 			// The unit suffixes time.ParseDuration takes still work: they are
@@ -546,7 +560,7 @@ func TestPopulateParameters(t *testing.T) {
 			},
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
-			wanterr: errors.New("parsing field \"duration_value\": proto: (line 1:1): google.protobuf.Duration value out of range: \"315576000001s\""),
+			wanterr: errors.New("parsing field \"duration_value\": proto: (line 1:1): google.protobuf.Duration value out of range: \"315576000001s\""),
 		},
 		{
 			// Don't allow setting a oneof more than once
@@ -706,7 +720,7 @@ func TestPopulateParameters(t *testing.T) {
 			},
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
-			wanterr: errors.New("parsing field \"timestamp_value\": proto: (line 1:1): invalid google.protobuf.Timestamp value \"2024-01-02T03:04:05.1234567890Z\""),
+			wanterr: errors.New("parsing field \"timestamp_value\": proto: (line 1:1): invalid google.protobuf.Timestamp value \"2024-01-02T03:04:05.1234567890Z\""),
 		},
 		{
 			// Nine digits are carried whole.
@@ -726,7 +740,7 @@ func TestPopulateParameters(t *testing.T) {
 			},
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
-			wanterr: errors.New("parsing field \"timestamp_value\": proto: (line 1:1): google.protobuf.Timestamp value out of range: \"0000-01-01T00:00:00.00Z\""),
+			wanterr: errors.New("parsing field \"timestamp_value\": proto: (line 1:1): google.protobuf.Timestamp value out of range: \"0000-01-01T00:00:00.00Z\""),
 		},
 		{
 			// Reject numeric enum values outside the int32 range instead of
@@ -854,7 +868,7 @@ func TestPopulateParameters(t *testing.T) {
 			msg := spec.want.ProtoReflect().New().Interface()
 			err := runtime.PopulateQueryParameters(msg, spec.values, spec.filter)
 			if spec.wanterr != nil {
-				if err == nil || err.Error() != spec.wanterr.Error() {
+				if !sameError(err, spec.wanterr) {
 					t.Errorf("runtime.PopulateQueryParameters(msg, %v, %v) failed with %q; want error %q", spec.values, spec.filter, err, spec.wanterr)
 				}
 				return
@@ -910,7 +924,7 @@ func TestPopulateParametersEmptyMessage(t *testing.T) {
 			msg := spec.want.ProtoReflect().New().Interface()
 			err := runtime.PopulateQueryParameters(msg, spec.values, utilities.NewDoubleArray(nil))
 			if spec.wanterr != nil {
-				if err == nil || err.Error() != spec.wanterr.Error() {
+				if !sameError(err, spec.wanterr) {
 					t.Errorf("runtime.PopulateQueryParameters(msg, %v, _) failed with %q; want error %q", spec.values, err, spec.wanterr)
 				}
 				return
