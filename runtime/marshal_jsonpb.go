@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -259,7 +260,21 @@ func (j *JSONPb) NewEncoder(w io.Writer) Encoder {
 
 func unmarshalJSONPb(data []byte, unmarshaler protojson.UnmarshalOptions, v interface{}) error {
 	d := json.NewDecoder(bytes.NewReader(data))
-	return decodeJSONPb(d, unmarshaler, v)
+	if err := decodeJSONPb(d, unmarshaler, v); err != nil {
+		return err
+	}
+	// Unmarshal is handed one whole message, so bytes after the first JSON
+	// value are a malformed body, not the next message of a stream: protojson
+	// and encoding/json both refuse them, and accepting them here discards
+	// part of the request without saying so. NewDecoder is left alone, since
+	// a client-streaming handler reads one value per call from it by design.
+	if tok, err := d.Token(); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected data after the JSON value: %v", tok)
+	}
+	return nil
 }
 
 func decodeJSONPb(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, v interface{}) error {
