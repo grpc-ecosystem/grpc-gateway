@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"mime"
 	"net/http"
 	"net/textproto"
 	"regexp"
@@ -683,7 +682,7 @@ func (s *ServeMux) isPathLengthFallback(r *http.Request) bool {
 		return false
 	}
 	// Like net/http's ParseForm, ignore parameters such as charset.
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	mediaType, err := parseMediaType(r.Header.Get("Content-Type"))
 	return err == nil && mediaType == "application/x-www-form-urlencoded"
 }
 
