@@ -138,14 +138,35 @@ func DefaultHTTPErrorHandler(ctx context.Context, mux *ServeMux, marshaler Marsh
 		w.Header().Set("Www-Authenticate", s.Message())
 	}
 
+	// The status the client is told about is the one the backend reported, even
+	// where the body cannot be built below: a client decides whether to retry
+	// from the status, and answering 500 to a PermissionDenied asks it to retry
+	// something that can never succeed.
+	st := HTTPStatusFromCode(s.Code())
+	if customStatus != nil {
+		st = customStatus.HTTPStatus
+	}
+
 	buf, merr := marshaler.Marshal(respRw)
 	if merr != nil {
 		grpclog.Errorf("Failed to marshal error message %q: %v", s, merr)
-		w.WriteHeader(http.StatusInternalServerError)
-		if _, err := io.WriteString(w, fallback); err != nil {
-			grpclog.Errorf("Failed to write response: %v", err)
+
+		// A status carries its details as Any values, whose types a gateway
+		// binary need not link: nothing here imports the standard
+		// google.rpc.* details, so a backend attaching one of those is enough
+		// to reach this. Report the code and message without the details
+		// rather than dropping a status the client could have acted on.
+		bare := s.Proto()
+		bare.Details = nil
+		buf, merr = marshaler.Marshal(bare)
+		if merr != nil {
+			grpclog.Errorf("Failed to marshal error message %q without its details: %v", s, merr)
+			w.WriteHeader(st)
+			if _, err := io.WriteString(w, fallback); err != nil {
+				grpclog.Errorf("Failed to write response: %v", err)
+			}
+			return
 		}
-		return
 	}
 
 	md, ok := ServerMetadataFromContext(ctx)
@@ -172,11 +193,6 @@ func DefaultHTTPErrorHandler(ctx context.Context, mux *ServeMux, marshaler Marsh
 			handleForwardResponseTrailerHeader(w, mux, md)
 			w.Header().Set("Transfer-Encoding", "chunked")
 		}
-	}
-
-	st := HTTPStatusFromCode(s.Code())
-	if customStatus != nil {
-		st = customStatus.HTTPStatus
 	}
 
 	w.WriteHeader(st)
