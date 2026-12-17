@@ -410,6 +410,15 @@ func TestForwardResponseStreamHTTPBodyMarshaler(t *testing.T) {
 		msgs:            []proto.Message{&httpbody.HttpBody{ContentType: "text/csv", Data: []byte("a,b")}},
 		wantContentType: "text/csv",
 		wantBody:        "a,b|",
+	}, {
+		name:      "response_body_http_body",
+		marshaler: &runtime.HTTPBodyMarshaler{Marshaler: delimitedStreamMarshaler{&runtime.JSONPb{}}},
+		msgs: []proto.Message{
+			fakeHTTPBodyResponseWrapper{Message: &pb.SimpleMessage{Id: "One"}, body: &httpbody.HttpBody{ContentType: "text/csv", Data: []byte("a,b")}},
+			fakeHTTPBodyResponseWrapper{Message: &pb.SimpleMessage{Id: "Two"}, body: &httpbody.HttpBody{ContentType: "text/csv", Data: []byte("c,d")}},
+		},
+		wantContentType: "text/csv",
+		wantBody:        "a,b|c,d|",
 	}}
 
 	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
