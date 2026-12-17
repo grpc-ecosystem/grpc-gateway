@@ -509,32 +509,69 @@ func fieldMaskPathToSnakeCase(path string) string {
 	return b.String()
 }
 
+// isJSONDuration reports whether value is a google.protobuf.Duration written in
+// the protobuf JSON form: a decimal number of seconds followed by "s", as in
+// "1s", "1.5s" or "315576000000s". The unit suffixes time.ParseDuration takes
+// are not that form, since a letter sits between the number and the "s" of
+// "1ns", "100ms" and "1us", and "1h" and "1m" do not end in "s" at all.
+//
+// Whether the number itself is one protojson accepts is left to protojson.
+func isJSONDuration(value string) bool {
+	seconds, ok := strings.CutSuffix(value, "s")
+	if !ok {
+		return false
+	}
+	seconds = strings.TrimPrefix(strings.TrimPrefix(seconds, "-"), "+")
+
+	var digits, points int
+	for i := range len(seconds) {
+		switch c := seconds[i]; {
+		case c >= '0' && c <= '9':
+			digits++
+		case c == '.':
+			points++
+		default:
+			return false
+		}
+	}
+
+	return digits > 0 && points <= 1
+}
+
 func parseMessage(msgDescriptor protoreflect.MessageDescriptor, value string) (protoreflect.Value, error) {
 	var msg proto.Message
 	switch msgDescriptor.FullName() {
 	case "google.protobuf.Timestamp":
-		t, err := time.Parse(time.RFC3339Nano, value)
-		if err != nil {
+		// Read by protojson, which encodes the responses, so a query parameter
+		// is read exactly as the same value in a body or a path parameter is.
+		// time.RFC3339Nano would instead drop the tenth and later digits of a
+		// fraction of a second, which protojson refuses.
+		var ts timestamppb.Timestamp
+		if err := protojson.Unmarshal([]byte(strconv.Quote(value)), &ts); err != nil {
 			return protoreflect.Value{}, err
 		}
-		timestamp := timestamppb.New(t)
-		if ok := timestamp.IsValid(); !ok {
-			return protoreflect.Value{}, fmt.Errorf("%s before 0001-01-01", value)
-		}
-		msg = timestamp
+		msg = &ts
 	case "google.protobuf.Duration":
-		d, err := time.ParseDuration(value)
-		if err != nil {
-			// time.Duration only covers about +-292 years, but a Duration may
-			// span +-10000 years, and protojson (which encodes the responses)
-			// writes such values as e.g. "315576000000s". Fall back to the
-			// protojson form so those values can be sent back as well.
+		// A value in the protobuf JSON form, a decimal number of seconds
+		// followed by "s", is read by protojson for the same reason, and
+		// because time.ParseDuration drops any part of it finer than a
+		// nanosecond: "0.0000000001s" would arrive as a zero duration.
+		// protojson also covers the whole +-10000 year range of a Duration,
+		// which time.Duration, about +-292 years, does not.
+		if isJSONDuration(value) {
 			var pd durationpb.Duration
-			if protojson.Unmarshal([]byte(strconv.Quote(value)), &pd) != nil {
+			if err := protojson.Unmarshal([]byte(strconv.Quote(value)), &pd); err != nil {
 				return protoreflect.Value{}, err
 			}
 			msg = &pd
 			break
+		}
+		// Anything else is read as a Go duration string, so that the unit
+		// suffixes time.ParseDuration understands, such as "1h" and "100ms",
+		// keep working.
+		d, err := time.ParseDuration(value)
+		if err != nil {
+			return protoreflect.Value{}, err
 		}
 		msg = durationpb.New(d)
 	case "google.protobuf.DoubleValue":
