@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -125,6 +126,35 @@ type dummyEncoder struct{}
 
 func (dummyEncoder) Encode(interface{}) error {
 	return errors.New("not implemented")
+}
+
+// The client chooses the Content-Type, so finding the marshaler must not
+// allocate in proportion to the number of parameters in it.
+func TestMarshalerForRequestContentTypeAllocs(t *testing.T) {
+	const params = 10000
+	var contentType strings.Builder
+	contentType.WriteString("application/x-in")
+	for i := 0; i < params; i++ {
+		fmt.Fprintf(&contentType, "; p%d*0=v", i)
+	}
+	r, err := http.NewRequestWithContext(context.Background(), "POST", "http://example.com", nil)
+	if err != nil {
+		t.Fatalf(`http.NewRequest("POST", "http://example.com", nil) failed with %v; want success`, err)
+	}
+	r.Header.Set("Content-Type", contentType.String())
+
+	want := dummyMarshaler(1)
+	mux := runtime.NewServeMux(runtime.WithMarshalerOption("application/x-in", &want))
+	if in, _ := runtime.MarshalerForRequest(mux, r); in != &want {
+		t.Errorf("in = %#v; want %#v", in, &want)
+	}
+
+	allocs := testing.AllocsPerRun(10, func() {
+		runtime.MarshalerForRequest(mux, r)
+	})
+	if allocs > 10 {
+		t.Errorf("MarshalerForRequest with %d parameters in Content-Type: %v allocations; want at most 10", params, allocs)
+	}
 }
 
 // BenchmarkMarshalerForRequest covers the marshaller lookup every generated handler performs
