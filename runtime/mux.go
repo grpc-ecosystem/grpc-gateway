@@ -536,6 +536,25 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	lastPathComponent := pathComponents[len(pathComponents)-1]
 
+	// A last component carrying a ":suffix" can be matched two ways: by a
+	// pattern that takes the suffix as its custom verb, or by a verbless
+	// pattern that swallows the colon into a path variable. The first is the
+	// reading the path template grammar describes, which splits the verb off
+	// before matching any segment, so a verbless match is held back until the
+	// whole list has been searched and answers only if nothing claims the
+	// verb. Deciding this by position instead would decide it by registration
+	// order, which generated code does not control: it registers in proto
+	// declaration order and Handle prepends, so a custom method declared
+	// before the plain one on the same path is matched after it, leaving its
+	// route unreachable and handing the plain method a variable holding
+	// "name:verb" where it expects a resource name.
+	mayCarryVerb := strings.Contains(lastPathComponent, ":")
+	var (
+		verbless       handler
+		verblessParams map[string]string
+		haveVerbless   bool
+	)
+
 	for _, h := range s.handlers[r.Method] {
 		// If the pattern has a verb, explicitly look for a suffix in the last
 		// component that matches a colon plus the verb. This allows us to
@@ -583,6 +602,12 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			var mse MalformedSequenceError
 			if ok := errors.As(err, &mse); ok {
+				// A verbless match found earlier was dispatched before this
+				// pattern was ever reached, so holding it back must not turn
+				// what it answered into a 400.
+				if haveVerbless {
+					continue
+				}
 				_, outboundMarshaler := MarshalerForRequest(s, r)
 				s.errorHandler(ctx, s, outboundMarshaler, w, r, &HTTPStatusError{
 					HTTPStatus: http.StatusBadRequest,
@@ -592,7 +617,21 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
+		if mayCarryVerb && idx < 0 {
+			// Matched only by reading the ":suffix" as part of a path
+			// variable. Keep the first such match as the answer of last
+			// resort, preserving the order among verbless patterns, and go on
+			// looking for one that consumes the suffix as its verb.
+			if !haveVerbless {
+				verbless, verblessParams, haveVerbless = h, pathParams, true
+			}
+			continue
+		}
 		s.handleHandler(h, w, r, pathParams)
+		return
+	}
+	if haveVerbless {
+		s.handleHandler(verbless, w, r, verblessParams)
 		return
 	}
 
