@@ -261,6 +261,10 @@ service BookService {
 - `google.protobuf.Struct` and `google.protobuf.Empty` query parameters are
   typed as strings, since the runtime reads a `Struct` as its JSON encoding
   and an `Empty` as an empty value or `{}`.
+- `google.protobuf.Any` and `google.protobuf.ListValue` query parameters are
+  expanded into their fields (`detail.typeUrl`, `detail.value`,
+  `tags.values`) like other messages, since the runtime can't read either
+  from a single query value.
 - `body="*"` synthesises an inline object schema that includes every request
   field **except** path parameters.
 - `body="field"` uses that single field's type as the request body.

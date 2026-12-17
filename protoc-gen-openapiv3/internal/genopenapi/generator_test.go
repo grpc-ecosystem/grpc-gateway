@@ -1574,6 +1574,38 @@ func TestGenerate_WKTObjectQueryParams(t *testing.T) {
 	}
 }
 
+// TestGenerate_AnyAndListValueQueryParams checks that google.protobuf.Any and
+// google.protobuf.ListValue query parameters are expanded into their fields.
+// The runtime can't read either from a single query value ("?detail={...}"
+// fails with "unsupported message type"), but it does set their fields one by
+// one ("?detail.typeUrl=...&tags.values=1"). Repeated ones are left out, like
+// other repeated messages.
+func TestGenerate_AnyAndListValueQueryParams(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/any_query_param.prototext")
+	got := runGenerator(t, req)
+
+	var doc map[string]any
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	op, _ := doc["paths"].(map[string]any)["/v1/reports"].(map[string]any)["get"].(map[string]any)
+	if op == nil {
+		t.Fatalf("expected GET /v1/reports operation, got: %v", doc["paths"])
+	}
+	var gotParams []string
+	for _, p := range op["parameters"].([]any) {
+		m, _ := p.(map[string]any)
+		gotParams = append(gotParams, m["in"].(string)+":"+m["name"].(string))
+	}
+	want := []string{"query:detail.typeUrl", "query:detail.value", "query:tags.values"}
+	if diff := cmp.Diff(want, gotParams); diff != "" {
+		t.Errorf("parameters mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // TestGenerate_UnsupportedMethod checks that a binding using a custom HTTP
 // method that OpenAPI 3.1 cannot describe (here "LOCK") is skipped, instead
 // of leaving an empty path item and unused component schemas behind. Method
