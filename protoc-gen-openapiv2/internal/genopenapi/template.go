@@ -408,7 +408,7 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 			}
 		}
 		// verify if the field is required in message options
-		if messageSchema, err := extractSchemaOptionFromMessageDescriptor(message.DescriptorProto); err == nil {
+		if messageSchema, err := getMessageOpenAPIOption(reg, message); err == nil {
 			for _, fieldName := range messageSchema.GetJsonSchema().GetRequired() {
 				// Required fields can be field names or json_name values
 				if fieldName == field.GetJsonName() || fieldName == field.GetName() {

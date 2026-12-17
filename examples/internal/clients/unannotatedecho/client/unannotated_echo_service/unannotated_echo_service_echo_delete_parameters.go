@@ -70,7 +70,7 @@ type UnannotatedEchoServiceEchoDeleteParams struct {
 
 	   Id represents the message identifier.
 	*/
-	ID *string
+	ID string
 
 	// Lang.
 	Lang *string
@@ -201,13 +201,13 @@ func (o *UnannotatedEchoServiceEchoDeleteParams) SetEn(en *string) {
 }
 
 // WithID adds the id to the unannotated echo service echo delete params
-func (o *UnannotatedEchoServiceEchoDeleteParams) WithID(id *string) *UnannotatedEchoServiceEchoDeleteParams {
+func (o *UnannotatedEchoServiceEchoDeleteParams) WithID(id string) *UnannotatedEchoServiceEchoDeleteParams {
 	o.SetID(id)
 	return o
 }
 
 // SetID adds the id to the unannotated echo service echo delete params
-func (o *UnannotatedEchoServiceEchoDeleteParams) SetID(id *string) {
+func (o *UnannotatedEchoServiceEchoDeleteParams) SetID(id string) {
 	o.ID = id
 }
 
@@ -363,20 +363,13 @@ func (o *UnannotatedEchoServiceEchoDeleteParams) WriteToRequest(r runtime.Client
 		}
 	}
 
-	if o.ID != nil {
+	// query param id
+	qrID := o.ID
+	qID := qrID
+	if qID != "" {
 
-		// query param id
-		var qrID string
-
-		if o.ID != nil {
-			qrID = *o.ID
-		}
-		qID := qrID
-		if qID != "" {
-
-			if err := r.SetQueryParam("id", qID); err != nil {
-				return err
-			}
+		if err := r.SetQueryParam("id", qID); err != nil {
+			return err
 		}
 	}
 
