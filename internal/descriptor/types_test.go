@@ -1,6 +1,9 @@
 package descriptor
 
 import (
+	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -531,5 +534,55 @@ func TestParameterOpaqueConvertFuncExpr(t *testing.T) {
 				t.Errorf("param.OpaqueConvertFuncExpr() = %q; want %q", got, spec.want)
 			}
 		})
+	}
+}
+
+func TestFieldPathAssignableExprPrepOneofMismatchError(t *testing.T) {
+	file := &File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			Syntax: proto.String("proto3"),
+		},
+		GoPkg: GoPackage{Path: "example", Name: "example"},
+	}
+	msg := &Message{
+		File: file,
+		DescriptorProto: &descriptorpb.DescriptorProto{
+			Name: proto.String("SimpleMessage"),
+			OneofDecl: []*descriptorpb.OneofDescriptorProto{
+				{Name: proto.String("code")},
+			},
+		},
+	}
+	langField := &Field{
+		Message: msg,
+		FieldDescriptorProto: &descriptorpb.FieldDescriptorProto{
+			Name:       proto.String("lang"),
+			Number:     proto.Int32(1),
+			Label:      descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+			Type:       descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+			OneofIndex: proto.Int32(0),
+		},
+	}
+	msg.Fields = []*Field{langField}
+	file.Messages = []*Message{msg}
+
+	fieldPath := FieldPath{{Name: "lang", Target: langField}}
+	got := fieldPath.AssignableExprPrep("protoReq", "example")
+
+	// The generated code reports the type the oneof is already set to, e.g.
+	// by a body that set another member, when it doesn't match the field
+	// being assigned. Format the message the way the generated code does.
+	m := regexp.MustCompile(`status\.Errorf\(codes\.InvalidArgument, ("[^"]*"),\s*protoReq\.Code\)`).FindStringSubmatch(got)
+	if m == nil {
+		t.Fatalf("AssignableExprPrep missing oneof type mismatch error in:\n%s", got)
+	}
+	format, err := strconv.Unquote(m[1])
+	if err != nil {
+		t.Fatalf("strconv.Unquote(%s) failed: %v", m[1], err)
+	}
+	type SimpleMessage_LineNum struct{ LineNum int64 }
+	msgText := fmt.Sprintf(format, &SimpleMessage_LineNum{LineNum: 3})
+	if want := "expect type: *SimpleMessage_Lang, but: *descriptor.SimpleMessage_LineNum"; msgText != want {
+		t.Errorf("oneof type mismatch error = %q; want %q", msgText, want)
 	}
 }
