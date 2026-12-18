@@ -291,6 +291,30 @@ func (p *PathItem) SetOperation(method string, op *Operation) {
 	}
 }
 
+// Operation returns the operation in the slot for the given HTTP method,
+// or nil if the slot is empty.
+func (p *PathItem) Operation(method string) *Operation {
+	switch method {
+	case http.MethodGet:
+		return p.Get
+	case http.MethodPut:
+		return p.Put
+	case http.MethodPost:
+		return p.Post
+	case http.MethodDelete:
+		return p.Delete
+	case http.MethodOptions:
+		return p.Options
+	case http.MethodHead:
+		return p.Head
+	case http.MethodPatch:
+		return p.Patch
+	case http.MethodTrace:
+		return p.Trace
+	}
+	return nil
+}
+
 // isPathItemMethod reports whether a PathItem has an operation slot for the
 // given HTTP method. OpenAPI 3.1 cannot describe any other method, such as a
 // custom HttpRule kind like "REPORT".
