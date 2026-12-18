@@ -1204,3 +1204,51 @@ func TestJSONPbDecoderSymbolicEnum(t *testing.T) {
 		t.Errorf("Decode([null]) into []structpb.NullValue = %v, %v; want [NULL_VALUE]", nv, err)
 	}
 }
+
+func TestJSONPbUnmarshalRejectsTrailingData(t *testing.T) {
+	// Unmarshal is handed one whole message, so anything after the first JSON
+	// value is a malformed body. protojson and encoding/json both refuse it.
+	for _, data := range []string{
+		`{"id":"a"}{"id":"b"}`,
+		`{"id":"a"} garbage`,
+		`{"id":"a"},{"id":"b"}`,
+		`{"id":"a"}]`,
+		`{"id":"a"} null`,
+	} {
+		t.Run(data, func(t *testing.T) {
+			var msg examplepb.SimpleMessage
+			if err := (&runtime.JSONPb{}).Unmarshal([]byte(data), &msg); err == nil {
+				t.Errorf("runtime.JSONPb{}.Unmarshal(%q, &msg) succeeded with Id %q; want an error", data, msg.GetId())
+			}
+		})
+	}
+}
+
+func TestJSONPbUnmarshalAcceptsSurroundingSpace(t *testing.T) {
+	// Whitespace around the value is not trailing data.
+	for _, data := range []string{`{"id":"a"}`, ` {"id":"a"} `, "\n{\"id\":\"a\"}\n\t"} {
+		t.Run(data, func(t *testing.T) {
+			var msg examplepb.SimpleMessage
+			if err := (&runtime.JSONPb{}).Unmarshal([]byte(data), &msg); err != nil {
+				t.Errorf("runtime.JSONPb{}.Unmarshal(%q, &msg) failed with %v; want success", data, err)
+			} else if msg.GetId() != "a" {
+				t.Errorf("runtime.JSONPb{}.Unmarshal(%q, &msg) produced Id %q; want %q", data, msg.GetId(), "a")
+			}
+		})
+	}
+}
+
+func TestJSONPbDecoderStillReadsAStream(t *testing.T) {
+	// The streaming decoder must keep reading one value per call: a
+	// client-streaming handler sends several messages on one body.
+	dec := (&runtime.JSONPb{}).NewDecoder(strings.NewReader(`{"id":"a"}{"id":"b"}`))
+	for _, want := range []string{"a", "b"} {
+		var msg examplepb.SimpleMessage
+		if err := dec.Decode(&msg); err != nil {
+			t.Fatalf("Decode() failed with %v; want Id %q", err, want)
+		}
+		if msg.GetId() != want {
+			t.Errorf("Decode() produced Id %q; want %q", msg.GetId(), want)
+		}
+	}
+}
