@@ -1451,6 +1451,64 @@ func TestGenerate_NestedPathParam(t *testing.T) {
 	}
 }
 
+// TestGenerate_EquivalentPaths checks that bindings whose URL templates
+// differ only in parameter names share one path item. OpenAPI treats
+// /v1/things/{id} and /v1/things/{thing.id} as the same path, so emitting
+// both is invalid. A binding whose method is already taken on the shared
+// path keeps its own template.
+func TestGenerate_EquivalentPaths(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/equivalent_paths.prototext")
+	got := runGenerator(t, req)
+
+	var doc map[string]any
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	paths, _ := doc["paths"].(map[string]any)
+	var gotPaths []string
+	for p := range paths {
+		gotPaths = append(gotPaths, p)
+	}
+	slices.Sort(gotPaths)
+	if diff := cmp.Diff([]string{"/v1/things/{id}", "/v1/things/{key}"}, gotPaths); diff != "" {
+		t.Fatalf("paths mismatch (-want +got):\n%s", diff)
+	}
+
+	item, _ := paths["/v1/things/{id}"].(map[string]any)
+	for method, wantOpID := range map[string]string{
+		"get":    "ThingService_GetThing",
+		"patch":  "ThingService_UpdateThing",
+		"delete": "ThingService_DeleteThing",
+	} {
+		op, _ := item[method].(map[string]any)
+		if op == nil {
+			t.Errorf("expected %s operation under /v1/things/{id}, got: %v", method, item)
+			continue
+		}
+		if op["operationId"] != wantOpID {
+			t.Errorf("%s: want operationId %q, got %v", method, wantOpID, op["operationId"])
+		}
+		var pathParams []string
+		for _, p := range op["parameters"].([]any) {
+			m, _ := p.(map[string]any)
+			if m["in"] == "path" {
+				pathParams = append(pathParams, m["name"].(string))
+			}
+		}
+		if diff := cmp.Diff([]string{"id"}, pathParams); diff != "" {
+			t.Errorf("%s: path parameters mismatch (-want +got):\n%s", method, diff)
+		}
+	}
+
+	lookup, _ := paths["/v1/things/{key}"].(map[string]any)
+	if op, _ := lookup["get"].(map[string]any); op == nil || op["operationId"] != "ThingService_LookupThing" {
+		t.Errorf("expected LookupThing to keep /v1/things/{key}, got: %v", lookup)
+	}
+}
+
 // TestGenerate_MapQueryParams checks that a map field is only emitted as a
 // `name[key]` query parameter when the runtime can read its values from a
 // query string: scalars, enums and well-known types other than Any and

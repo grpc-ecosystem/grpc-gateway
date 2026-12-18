@@ -76,3 +76,26 @@ func convertPathTemplate(template string) (string, []pathParam) {
 	})
 	return out, params
 }
+
+// templateParamPattern matches one parameter of an OpenAPI URL template.
+var templateParamPattern = regexp.MustCompile(`\{[^}]*\}`)
+
+// pathShape strips the parameter names from an OpenAPI URL template.
+// OpenAPI treats templates of the same shape as the same path, so
+// /v1/things/{id} and /v1/things/{thing.id} must not both appear in a
+// document.
+func pathShape(urlPath string) string {
+	return templateParamPattern.ReplaceAllString(urlPath, "{}")
+}
+
+// renameToTemplate gives pathParams the parameter names of template, which
+// has the same shape as the URL the parameters were built for.
+func renameToTemplate(template string, pathParams []pathParam) []pathParam {
+	names := templateParamPattern.FindAllString(template, -1)
+	renamed := make([]pathParam, len(pathParams))
+	for i, p := range pathParams {
+		p.openAPIName = strings.Trim(names[i], "{}")
+		renamed[i] = p
+	}
+	return renamed
+}
