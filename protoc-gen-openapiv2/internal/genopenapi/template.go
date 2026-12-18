@@ -2861,6 +2861,12 @@ func validateDefaultValueTypeAndFormat(headerType string, defaultValue string, f
 			return err
 		}
 	case "integer":
+		// The default is written to the document verbatim, so it has to be a
+		// JSON number. strconv.ParseInt with base 0 also accepts Go literals
+		// such as "0x10", "010", "+5" and "1_000", which are not.
+		if !isJSONNumberLiteral(defaultValue) {
+			return fmt.Errorf("the provided default value %q does not match provided type %q", defaultValue, headerType)
+		}
 		switch format {
 		case "int32":
 			if _, err := strconv.ParseInt(defaultValue, 0, 32); err != nil {
@@ -2895,6 +2901,17 @@ func isQuotedString(s string) bool {
 	return len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"'
 }
 
+// isJSONNumberLiteral reports whether s is a JSON number. The value of a
+// header default is copied into the document as is, so anything else would
+// make the generated document invalid JSON.
+func isJSONNumberLiteral(s string) bool {
+	if s == "" || (s[0] != '-' && (s[0] < '0' || s[0] > '9')) {
+		return false
+	}
+	// A valid JSON value starting with '-' or a digit can only be a number.
+	return json.Valid([]byte(s))
+}
+
 func isJSONNumber(s string, t string) error {
 	val, err := strconv.ParseFloat(s, 64)
 	if err != nil {
@@ -2904,6 +2921,11 @@ func isJSONNumber(s string, t string) error {
 	// See: https://tools.ietf.org/html/rfc4627#section-2.4
 	if math.IsInf(val, 0) || math.IsNaN(val) {
 		return fmt.Errorf("the provided number %q is not a valid JSON number", s)
+	}
+	// strconv.ParseFloat also accepts forms that are not JSON numbers, such
+	// as "+1", ".5", "1." and "0x1p4".
+	if !isJSONNumberLiteral(s) {
+		return fmt.Errorf("the provided default value %q does not match provider type %q", s, t)
 	}
 
 	return nil

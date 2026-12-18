@@ -4037,6 +4037,72 @@ func TestValidateDefaultValueType(t *testing.T) {
 			"",
 			errors.New("the provided default value \"\\\"string\\\"\" does not match provided type \"integer\""),
 		},
+		{
+			"number",
+			"+1",
+			"",
+			errors.New("the provided default value \"+1\" does not match provider type \"number\""),
+		},
+		{
+			"number",
+			".5",
+			"",
+			errors.New("the provided default value \".5\" does not match provider type \"number\""),
+		},
+		{
+			"number",
+			"1.",
+			"",
+			errors.New("the provided default value \"1.\" does not match provider type \"number\""),
+		},
+		{
+			"number",
+			"0x1p4",
+			"",
+			errors.New("the provided default value \"0x1p4\" does not match provider type \"number\""),
+		},
+		{
+			"integer",
+			"0x10",
+			"",
+			errors.New("the provided default value \"0x10\" does not match provided type \"integer\""),
+		},
+		{
+			"integer",
+			"010",
+			"",
+			errors.New("the provided default value \"010\" does not match provided type \"integer\""),
+		},
+		{
+			"integer",
+			"+5",
+			"",
+			errors.New("the provided default value \"+5\" does not match provided type \"integer\""),
+		},
+		{
+			"integer",
+			"1_000",
+			"",
+			errors.New("the provided default value \"1_000\" does not match provided type \"integer\""),
+		},
+		{
+			"integer",
+			"0x10",
+			"int32",
+			errors.New("the provided default value \"0x10\" does not match provided type \"integer\""),
+		},
+		{
+			"number",
+			"-1.5e3",
+			"",
+			nil,
+		},
+		{
+			"integer",
+			"-0",
+			"int32",
+			nil,
+		},
 	}
 	for _, v := range tests {
 		err := validateDefaultValueTypeAndFormat(v.Type, v.Value, v.Format)
@@ -4047,7 +4113,8 @@ func TestValidateDefaultValueType(t *testing.T) {
 			}
 		} else {
 			if err == nil {
-				t.Error("expected update error not returned")
+				t.Errorf("expected error for %s default %q not returned", v.Type, v.Value)
+				continue
 			}
 			if err.Error() != v.expectedError.Error() {
 				t.Errorf("expected error malformed, expected %q, got %q", v.expectedError.Error(), err.Error())
