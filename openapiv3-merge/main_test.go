@@ -40,7 +40,7 @@ func writeTemp(t *testing.T, name, body string) string {
 }
 
 func TestRun_MergesTwoFiles(t *testing.T) {
-	a := writeTemp(t, "a.openapi.json", docA)
+	a := writeTemp(t, "a.openapi.json", docA+" \t\r\n")
 	b := writeTemp(t, "b.openapi.json", docB)
 
 	var buf bytes.Buffer
@@ -60,6 +60,30 @@ func TestRun_MergesTwoFiles(t *testing.T) {
 	}
 	if !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
 		t.Errorf("output should end with a newline")
+	}
+}
+
+func TestRun_TrailingData(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		suffix string
+	}{
+		{"second document", "\n" + docB},
+		{"scalar", " null"},
+		{"invalid JSON", "\nnot JSON"},
+		{"non-JSON whitespace", "\u00a0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeTemp(t, "input.openapi.json", docA+tc.suffix)
+			var buf bytes.Buffer
+			err := run([]string{path}, &buf)
+			if err == nil || !strings.Contains(err.Error(), path) {
+				t.Errorf("expected an error naming %s, got %v", path, err)
+			}
+			if buf.Len() != 0 {
+				t.Errorf("unexpected output on error: %s", buf.String())
+			}
+		})
 	}
 }
 
