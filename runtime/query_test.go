@@ -926,6 +926,21 @@ func TestPopulateParametersFieldMask(t *testing.T) {
 			},
 		},
 		{
+			// Only the value as a whole is trimmed, which is what protojson
+			// does. A space next to a separator is part of the path beside it,
+			// and makes that path invalid here as it does in a request body.
+			name:    "a space after a separator",
+			values:  url.Values{"fieldmask_value": {"float_value, double_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: " double_value"`),
+		},
+		{
+			name:    "a space before a separator",
+			values:  url.Values{"fieldmask_value": {"float_value ,double_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "float_value "`),
+		},
+		{
 			// An empty path would reach the backend in a mask the same request
 			// would be refused for in its body.
 			name:    "an empty path between separators",
