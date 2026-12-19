@@ -1143,7 +1143,7 @@ func request_ABitOfEverythingService_CreateNestedBodyOneof_0(ctx context.Context
 	if protoReq.Payload.Input == nil {
 		protoReq.Payload.Input = &NestedBodyOneof_InputValue{}
 	} else if _, ok := protoReq.Payload.Input.(*NestedBodyOneof_InputValue); !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *NestedBodyOneof_InputValue, but: %t\n", protoReq.Payload.Input)
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *NestedBodyOneof_InputValue, but: %T", protoReq.Payload.Input)
 	}
 	if err := dec.Decode(&protoReq.Payload.Input.(*NestedBodyOneof_InputValue).InputValue); err != nil && !errors.Is(err, io.EOF) {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
@@ -1178,7 +1178,7 @@ func local_request_ABitOfEverythingService_CreateNestedBodyOneof_0(ctx context.C
 	if protoReq.Payload.Input == nil {
 		protoReq.Payload.Input = &NestedBodyOneof_InputValue{}
 	} else if _, ok := protoReq.Payload.Input.(*NestedBodyOneof_InputValue); !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *NestedBodyOneof_InputValue, but: %t\n", protoReq.Payload.Input)
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *NestedBodyOneof_InputValue, but: %T", protoReq.Payload.Input)
 	}
 	if err := dec.Decode(&protoReq.Payload.Input.(*NestedBodyOneof_InputValue).InputValue); err != nil && !errors.Is(err, io.EOF) {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
@@ -2419,7 +2419,7 @@ func request_ABitOfEverythingService_PostOneofEnum_0(ctx context.Context, marsha
 	if protoReq.One == nil {
 		protoReq.One = &oneofenum.OneofEnumMessage_ExampleEnum{}
 	} else if _, ok := protoReq.One.(*oneofenum.OneofEnumMessage_ExampleEnum); !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *oneofenum.OneofEnumMessage_ExampleEnum, but: %t\n", protoReq.One)
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *oneofenum.OneofEnumMessage_ExampleEnum, but: %T", protoReq.One)
 	}
 	if err := dec.Decode(&protoReq.One.(*oneofenum.OneofEnumMessage_ExampleEnum).ExampleEnum); err != nil && !errors.Is(err, io.EOF) {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
@@ -2445,7 +2445,7 @@ func local_request_ABitOfEverythingService_PostOneofEnum_0(ctx context.Context, 
 	if protoReq.One == nil {
 		protoReq.One = &oneofenum.OneofEnumMessage_ExampleEnum{}
 	} else if _, ok := protoReq.One.(*oneofenum.OneofEnumMessage_ExampleEnum); !ok {
-		return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *oneofenum.OneofEnumMessage_ExampleEnum, but: %t\n", protoReq.One)
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *oneofenum.OneofEnumMessage_ExampleEnum, but: %T", protoReq.One)
 	}
 	if err := dec.Decode(&protoReq.One.(*oneofenum.OneofEnumMessage_ExampleEnum).ExampleEnum); err != nil && !errors.Is(err, io.EOF) {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
