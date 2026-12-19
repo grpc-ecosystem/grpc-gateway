@@ -1248,6 +1248,96 @@ func TestServeMux_BareVerbDoesNotDependOnRegistrationOrder(t *testing.T) {
 	}
 }
 
+func TestServeMux_CustomVerbDoesNotDependOnRegistrationOrder(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		patterns []string
+		reqPath  string
+		wantBody string
+	}{
+		{
+			name:     "verb pattern registered first",
+			patterns: []string{"/v1/{name}:cancel", "/v1/{id}"},
+			reqPath:  "/v1/foo:cancel",
+			wantBody: "/v1/{name}:cancel name=foo",
+		},
+		{
+			name:     "verb pattern registered last",
+			patterns: []string{"/v1/{id}", "/v1/{name}:cancel"},
+			reqPath:  "/v1/foo:cancel",
+			wantBody: "/v1/{name}:cancel name=foo",
+		},
+		{
+			name:     "multi segment variable, verb pattern registered first",
+			patterns: []string{"/v1/{name=users/*}:verify", "/v1/{id=users/*}"},
+			reqPath:  "/v1/users/bob:verify",
+			wantBody: "/v1/{name=users/*}:verify name=users/bob",
+		},
+		{
+			name:     "deep wildcard does not swallow the verb",
+			patterns: []string{"/v1/{name=users/*}:verify", "/v1/{id=**}"},
+			reqPath:  "/v1/users/bob:verify",
+			wantBody: "/v1/{name=users/*}:verify name=users/bob",
+		},
+		{
+			name:     "no pattern claims the verb",
+			patterns: []string{"/v1/{name}:cancel", "/v1/{id}"},
+			reqPath:  "/v1/foo:archive",
+			wantBody: "/v1/{id} id=foo:archive",
+		},
+		{
+			name:     "no verb pattern at all",
+			patterns: []string{"/v1/{id}"},
+			reqPath:  "/v1/foo:cancel",
+			wantBody: "/v1/{id} id=foo:cancel",
+		},
+		{
+			name:     "only a verb pattern",
+			patterns: []string{"/v1/{name}:cancel"},
+			reqPath:  "/v1/foo:cancel",
+			wantBody: "/v1/{name}:cancel name=foo",
+		},
+		{
+			name:     "order among verbless patterns is kept",
+			patterns: []string{"/v1/{id}", "/v1/{id=*}"},
+			reqPath:  "/v1/foo:cancel",
+			wantBody: "/v1/{id=*} id=foo:cancel",
+		},
+		{
+			name:     "a colon elsewhere in the path is untouched",
+			patterns: []string{"/v1/{name}:cancel", "/v1/{id}/sub"},
+			reqPath:  "/v1/a:b/sub",
+			wantBody: "/v1/{id}/sub id=a:b",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := runtime.NewServeMux()
+			for _, p := range tt.patterns {
+				p := p
+				if err := mux.HandlePath(http.MethodGet, p, func(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+					key := "id"
+					if _, ok := pathParams["name"]; ok {
+						key = "name"
+					}
+					_, _ = fmt.Fprintf(w, "%s %s=%s", p, key, pathParams[key])
+				}); err != nil {
+					t.Fatalf("mux.HandlePath(%q) failed with %v; want success", p, err)
+				}
+			}
+
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, tt.reqPath, nil))
+
+			if rr.Code != http.StatusOK {
+				t.Fatalf("rr.Code = %d; want %d; body=%q", rr.Code, http.StatusOK, rr.Body.String())
+			}
+			if got := rr.Body.String(); got != tt.wantBody {
+				t.Errorf("rr.Body = %q; want %q", got, tt.wantBody)
+			}
+		})
+	}
+}
+
 func TestServeMux_InjectPattern(t *testing.T) {
 	mux := runtime.NewServeMux()
 	err := mux.HandlePath("GET", "/test", func(w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
