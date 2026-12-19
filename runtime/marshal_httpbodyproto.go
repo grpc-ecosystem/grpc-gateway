@@ -49,8 +49,5 @@ func (h *HTTPBodyMarshaler) StreamContentType(v interface{}) string {
 	if httpBody, ok := v.(*httpbody.HttpBody); ok {
 		return httpBody.GetContentType()
 	}
-	if sct, ok := h.Marshaler.(StreamContentType); ok {
-		return sct.StreamContentType(v)
-	}
-	return h.Marshaler.ContentType(v)
+	return streamContentType(h.Marshaler, v)
 }

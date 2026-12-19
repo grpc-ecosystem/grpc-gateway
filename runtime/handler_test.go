@@ -385,6 +385,33 @@ type delimitedStreamMarshaler struct {
 func (delimitedStreamMarshaler) Delimiter() []byte                    { return []byte("|") }
 func (delimitedStreamMarshaler) StreamContentType(interface{}) string { return "Stream-Content-Type" }
 
+func TestForwardResponseStreamFirstErrorContentType(t *testing.T) {
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+	marshaler := delimitedStreamMarshaler{&runtime.JSONPb{}}
+	st := status.New(codes.InvalidArgument, "invalid")
+	recv := func() (proto.Message, error) { return nil, st.Err() }
+	req := httptest.NewRequest("GET", "/", nil)
+	resp := httptest.NewRecorder()
+
+	runtime.ForwardResponseStream(ctx, runtime.NewServeMux(), marshaler, resp, req, recv)
+
+	res := resp.Result()
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("StatusCode %d want %d", res.StatusCode, http.StatusBadRequest)
+	}
+	if got := res.Header.Get("Content-Type"); got != "Stream-Content-Type" {
+		t.Errorf("Content-Type %q want Stream-Content-Type", got)
+	}
+	chunk, err := marshaler.Marshal(map[string]proto.Message{"error": st.Proto()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := resp.Body.String(), string(chunk)+string(marshaler.Delimiter()); got != want {
+		t.Errorf("ForwardResponseStream() = %q want %q", got, want)
+	}
+}
+
 func TestForwardResponseStreamHTTPBodyMarshaler(t *testing.T) {
 	tests := []struct {
 		name            string
