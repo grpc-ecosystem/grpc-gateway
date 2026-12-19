@@ -943,9 +943,10 @@ func TestPopulateParametersEmptyMessage(t *testing.T) {
 
 func TestPopulateParametersFieldMask(t *testing.T) {
 	for _, spec := range []struct {
-		name   string
-		values url.Values
-		want   proto.Message
+		name    string
+		values  url.Values
+		want    proto.Message
+		wanterr error
 	}{
 		{
 			name:   "paths",
@@ -989,10 +990,85 @@ func TestPopulateParametersFieldMask(t *testing.T) {
 				FieldmaskValue: &field_mask.FieldMask{},
 			},
 		},
+		{
+			// A blank value holds no path, as it does in a request body, rather
+			// than one path that is a space.
+			name:   "whitespace-only value",
+			values: url.Values{"fieldmask_value": {" "}},
+			want: &examplepb.Proto3Message{
+				FieldmaskValue: &field_mask.FieldMask{},
+			},
+		},
+		{
+			name:   "surrounding whitespace is trimmed",
+			values: url.Values{"fieldmask_value": {" float_value,double_value "}},
+			want: &examplepb.Proto3Message{
+				FieldmaskValue: &field_mask.FieldMask{Paths: []string{"float_value", "double_value"}},
+			},
+		},
+		{
+			// Only the value as a whole is trimmed, which is what protojson
+			// does. A space next to a separator is part of the path beside it,
+			// and makes that path invalid here as it does in a request body.
+			name:    "a space after a separator",
+			values:  url.Values{"fieldmask_value": {"float_value, double_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: " double_value"`),
+		},
+		{
+			name:    "a space before a separator",
+			values:  url.Values{"fieldmask_value": {"float_value ,double_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "float_value "`),
+		},
+		{
+			// An empty path would reach the backend in a mask the same request
+			// would be refused for in its body.
+			name:    "an empty path between separators",
+			values:  url.Values{"fieldmask_value": {"float_value,,double_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: ""`),
+		},
+		{
+			name:    "an empty trailing path",
+			values:  url.Values{"fieldmask_value": {"float_value,"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: ""`),
+		},
+		{
+			name:    "an empty path segment",
+			values:  url.Values{"fieldmask_value": {"nested_field..inner_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "nested_field..inner_value"`),
+		},
+		{
+			name:    "a path carrying a space",
+			values:  url.Values{"fieldmask_value": {"float value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "float value"`),
+		},
+		{
+			name:    "a path carrying punctuation",
+			values:  url.Values{"fieldmask_value": {"float-value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "float-value"`),
+		},
+		{
+			name:    "a path starting with a digit",
+			values:  url.Values{"fieldmask_value": {"1float_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "1float_value"`),
+		},
 	} {
 		t.Run(spec.name, func(t *testing.T) {
 			msg := spec.want.ProtoReflect().New().Interface()
 			err := runtime.PopulateQueryParameters(msg, spec.values, utilities.NewDoubleArray(nil))
+			if spec.wanterr != nil {
+				if err == nil || err.Error() != spec.wanterr.Error() {
+					t.Errorf("runtime.PopulateQueryParameters(msg, %v, _) failed with %q; want error %q", spec.values, err, spec.wanterr)
+				}
+				return
+			}
 			if err != nil {
 				t.Errorf("runtime.PopulateQueryParameters(msg, %v, _) failed with %v; want success", spec.values, err)
 				return
