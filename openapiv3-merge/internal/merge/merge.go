@@ -244,6 +244,9 @@ func parse(in Input) (*document, error) {
 	if _, err := dec.Token(); err != nil {
 		return nil, fmt.Errorf("%s: %w", in.Name, err)
 	}
+	if len(bytes.TrimLeft(in.Data[dec.InputOffset():], " \t\r\n")) != 0 {
+		return nil, fmt.Errorf("%s: unexpected trailing data after OpenAPI document", in.Name)
+	}
 	if d.OpenAPI == "" {
 		return nil, fmt.Errorf("%s: missing required field \"openapi\"", in.Name)
 	}
