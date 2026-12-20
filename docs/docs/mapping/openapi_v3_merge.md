@@ -137,7 +137,8 @@ Common causes:
 - **Duplicate operation IDs.** `protoc-gen-openapiv3` names operations
   `<Service>_<Method>`, so services with the same name in two packages
   (say `example.v1.UserService` and `example.v2.UserService`) produce the
-  same ids. Give one of them an `openapiv3_operation.operation_id`.
+  same ids. Set `openapiv3_operation.operation_id` on one of the
+  colliding methods.
 - **Conflicting tag metadata.** Two `openapiv3_document.tags` annotations
   described the same tag with different descriptions. Make them match or
   move the metadata to one place.
