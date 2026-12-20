@@ -467,7 +467,7 @@ func (p FieldPath) AssignableExprPrep(msgExpr string, currentPackage string) str
 			s := `if %s == nil {
 				%s =&%s{}
 			} else if _, ok := %s.(*%s); !ok {
-				return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *%s, but: %%t\n",%s)
+				return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *%s, but: %%T", %s)
 			}`
 
 			preparations = append(preparations, fmt.Sprintf(s, components, components, oneofFieldName, components, oneofFieldName, oneofFieldName, components))
