@@ -66,13 +66,7 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 		}
 
 		if !wroteHeader {
-			var contentType string
-			if sct, ok := marshaler.(StreamContentType); ok {
-				contentType = sct.StreamContentType(respRw)
-			} else {
-				contentType = marshaler.ContentType(respRw)
-			}
-			w.Header().Set("Content-Type", contentType)
+			w.Header().Set("Content-Type", streamContentType(marshaler, respRw))
 		}
 
 		var buf []byte
@@ -256,11 +250,18 @@ func handleForwardResponseOptions(ctx context.Context, w http.ResponseWriter, re
 	return nil
 }
 
+func streamContentType(marshaler Marshaler, v any) string {
+	if sct, ok := marshaler.(StreamContentType); ok {
+		return sct.StreamContentType(v)
+	}
+	return marshaler.ContentType(v)
+}
+
 func handleForwardResponseStreamError(ctx context.Context, wroteHeader bool, marshaler Marshaler, w http.ResponseWriter, req *http.Request, mux *ServeMux, err error, delimiter []byte) {
 	st := mux.streamErrorHandler(ctx, err)
 	msg := errorChunk(st)
 	if !wroteHeader {
-		w.Header().Set("Content-Type", marshaler.ContentType(msg))
+		w.Header().Set("Content-Type", streamContentType(marshaler, msg))
 		w.WriteHeader(HTTPStatusFromCode(st.Code()))
 	}
 	buf, err := marshaler.Marshal(msg)
