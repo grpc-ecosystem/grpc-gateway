@@ -65,24 +65,24 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 			return
 		}
 
+		var body any = respRw
+		if rb, ok := respRw.(responseBody); ok {
+			body = rb.XXX_ResponseBody()
+		}
+
 		if !wroteHeader {
-			w.Header().Set("Content-Type", streamContentType(marshaler, respRw))
+			w.Header().Set("Content-Type", streamContentType(marshaler, body))
 		}
 
 		var buf []byte
-		httpBody, isHTTPBody := respRw.(*httpbody.HttpBody)
+		httpBody, isHTTPBody := body.(*httpbody.HttpBody)
 		switch {
 		case respRw == nil:
 			buf, err = marshaler.Marshal(errorChunk(status.New(codes.Internal, "empty response")))
 		case isHTTPBody:
 			buf = httpBody.GetData()
 		default:
-			result := map[string]interface{}{"result": respRw}
-			if rb, ok := respRw.(responseBody); ok {
-				result["result"] = rb.XXX_ResponseBody()
-			}
-
-			buf, err = marshaler.Marshal(result)
+			buf, err = marshaler.Marshal(map[string]interface{}{"result": body})
 		}
 
 		if err != nil {
