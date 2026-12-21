@@ -77,6 +77,7 @@ The merger is strict: anything that could be a silent overwrite is rejected.
 | `openapi` | Must match across all inputs. |
 | `info`, `servers`, `externalDocs` | Taken from the first input. Later inputs' values are dropped. |
 | `paths`, `webhooks` | Unioned in input order. Same path with non-identical content → error. |
+| Templated paths | Paths that differ only in parameter names (`/v1/things/{id}`, `/v1/things/{thing.id}`) are the same path to OpenAPI → error, unless one input declares all of them. |
 | `operationId` | Must be unique across all operations in `paths` and `webhooks`. A repeated id → error. |
 | `components/*` | Unioned with sorted keys. Same name with non-identical content → error. |
 | `tags` | Deduplicated by `name`. Same name with non-identical metadata → error. |

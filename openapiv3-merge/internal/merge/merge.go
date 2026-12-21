@@ -20,6 +20,9 @@
 //     merge.
 //   - `paths` and `webhooks` are unioned in input order; key collisions
 //     with non-identical values are an error.
+//   - Templated paths that differ only in their parameter names (e.g.
+//     `/v1/things/{id}` and `/v1/things/{thing.id}`) are the same path to
+//     OpenAPI. They are an error unless one input declares all of them.
 //   - `operationId` must be unique across the operations of `paths` and
 //     `webhooks`; two operations with the same id are an error.
 //   - `components/*` sub-maps are unioned with sorted-key output;
@@ -36,6 +39,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 )
 
 // Input is a single OpenAPI 3.1 JSON document to merge.
@@ -301,6 +305,9 @@ func mergeAll(docs []*document) (*document, error) {
 		}
 		mergeExtras(out.extras, d.extras)
 	}
+	if err := checkPathShapes(docs); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -326,6 +333,82 @@ func mergeOrdered(field string, dst, src *orderedObject, srcName string, seenOpI
 		dst.set(k, v)
 	}
 	return nil
+}
+
+// templateParamPattern matches one parameter of an OpenAPI URL template.
+var templateParamPattern = regexp.MustCompile(`\{[^}]*\}`)
+
+// pathShape strips the parameter names from an OpenAPI URL template.
+// OpenAPI treats templates of the same shape as the same path, so
+// /v1/things/{id} and /v1/things/{thing.id} must not both appear in a
+// document.
+func pathShape(urlPath string) string {
+	return templateParamPattern.ReplaceAllString(urlPath, "{}")
+}
+
+// checkPathShapes rejects paths of the same shape (see pathShape) unless
+// one input declares all of them. protoc-gen-openapiv3 shares one template
+// between such bindings in a file where it can, and keeps a second one only
+// when the method is already taken on the first, so a group that one input
+// declares is left alone. Only the inputs' own keys are compared, so the
+// result does not depend on the order of the inputs.
+func checkPathShapes(docs []*document) error {
+	type shapeGroup struct {
+		// paths are the distinct paths of the shape, in input order.
+		paths []string
+		// from maps each path to the first input that declares it.
+		from map[string]*document
+	}
+	groups := map[string]*shapeGroup{}
+	var shapes []string
+	for _, d := range docs {
+		for _, k := range d.Paths.keys {
+			shape := pathShape(k)
+			g, ok := groups[shape]
+			if !ok {
+				g = &shapeGroup{from: map[string]*document{}}
+				groups[shape] = g
+				shapes = append(shapes, shape)
+			}
+			if _, ok := g.from[k]; !ok {
+				g.paths = append(g.paths, k)
+				g.from[k] = d
+			}
+		}
+	}
+	for _, shape := range shapes {
+		g := groups[shape]
+		if len(g.paths) < 2 || declaresAll(docs, g.paths) {
+			continue
+		}
+		// No input declares every path of the group, so the input that
+		// declares the first one lacks another.
+		first, owner := g.paths[0], g.from[g.paths[0]]
+		for _, p := range g.paths[1:] {
+			if _, ok := owner.Paths.get(p); !ok {
+				return fmt.Errorf("paths.%q: %s declares the same path as paths.%q in %s; templated paths that differ only in parameter names are identical in OpenAPI",
+					p, g.from[p].name, first, owner.name)
+			}
+		}
+	}
+	return nil
+}
+
+// declaresAll reports whether one of docs declares every path in paths.
+func declaresAll(docs []*document, paths []string) bool {
+	for _, d := range docs {
+		all := true
+		for _, p := range paths {
+			if _, ok := d.Paths.get(p); !ok {
+				all = false
+				break
+			}
+		}
+		if all {
+			return true
+		}
+	}
+	return false
 }
 
 // pathItemMethods are the fields of an OpenAPI 3.1 Path Item that hold an
