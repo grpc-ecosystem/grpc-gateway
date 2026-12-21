@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
@@ -86,6 +87,7 @@ func (j *JSONPb) marshalTo(w io.Writer, v interface{}) error {
 var (
 	// protoMessageType is stored to prevent constant lookup of the same type at runtime.
 	protoMessageType = reflect.TypeFor[proto.Message]()
+	nullValueType    = reflect.TypeFor[structpb.NullValue]()
 )
 
 // marshalNonProto marshals a non-message field of a protobuf message.
@@ -141,6 +143,7 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 		}
 
 		if rv.Type().Elem().Implements(typeProtoEnum) {
+			isNullValue := rv.Type().Elem() == nullValueType
 			var buf bytes.Buffer
 			if err := buf.WriteByte('['); err != nil {
 				return nil, err
@@ -150,6 +153,10 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 					if err := buf.WriteByte(','); err != nil {
 						return nil, err
 					}
+				}
+				if isNullValue {
+					buf.WriteString("null")
+					continue
 				}
 				var err error
 				if name, ok := enumName(rv.Index(i)); ok && !j.UseEnumNumbers {
@@ -197,6 +204,10 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 			m[fmt.Sprintf("%v", k.Interface())] = (*json.RawMessage)(&buf)
 		}
 		return json.Marshal(m)
+	}
+	// NullValue is always JSON null, even with UseEnumNumbers.
+	if rv.Type() == nullValueType {
+		return []byte("null"), nil
 	}
 	if _, ok := rv.Interface().(protoEnum); ok && !j.UseEnumNumbers {
 		if name, ok := enumName(rv); ok {

@@ -1148,6 +1148,33 @@ func TestJSONPbMarshalResponseBodies(t *testing.T) {
 	}
 }
 
+func TestJSONPbMarshalNullValue(t *testing.T) {
+	const null = structpb.NullValue_NULL_VALUE
+	for _, useEnumNumbers := range []bool{false, true} {
+		m := &runtime.JSONPb{MarshalOptions: protojson.MarshalOptions{UseEnumNumbers: useEnumNumbers}}
+		for _, tc := range []struct {
+			name string
+			in   any
+			want string
+		}{
+			{"scalar", null, `null`},
+			{"pointer", null.Enum(), `null`},
+			{"list", []structpb.NullValue{null, null}, `[null,null]`},
+			{"map", map[string]structpb.NullValue{"key": null}, `{"key":null}`},
+		} {
+			t.Run(tc.name+"/UseEnumNumbers="+strconv.FormatBool(useEnumNumbers), func(t *testing.T) {
+				got, err := m.Marshal(tc.in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != tc.want {
+					t.Errorf("Marshal(%#v) = %q, want %q", tc.in, got, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestJSONPbDecoderSymbolicEnum(t *testing.T) {
 	m := runtime.JSONPb{}
 	var got examplepb.NumericEnum
