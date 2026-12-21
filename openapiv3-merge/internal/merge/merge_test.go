@@ -120,6 +120,57 @@ func TestMerge_PathCollisionIdenticalValues(t *testing.T) {
 	}
 }
 
+func TestMerge_DuplicateOperationID(t *testing.T) {
+	// protoc-gen-openapiv3 only keeps operationIds unique within one file:
+	// services of the same name in two packages both get
+	// "<Service>_<Method>". OpenAPI requires the id to be unique among all
+	// operations of the merged document, webhooks included.
+	a := `{
+  "openapi": "3.1.0",
+  "info": { "title": "a", "version": "1.0.0" },
+  "paths": { "/v1/users/{id}": { "get": { "operationId": "UserService_GetUser", "responses": { "200": { "description": "ok" } } } } }
+}`
+	for _, tc := range []struct {
+		name  string
+		b     string
+		where string
+	}{
+		{
+			name: "paths",
+			b: `{
+  "openapi": "3.1.0",
+  "info": { "title": "b", "version": "1.0.0" },
+  "paths": { "/v2/users/{id}": { "get": { "operationId": "UserService_GetUser", "responses": { "200": { "description": "ok" } } } } }
+}`,
+			where: `get paths."/v2/users/{id}" in b.json`,
+		},
+		{
+			name: "webhooks",
+			b: `{
+  "openapi": "3.1.0",
+  "info": { "title": "b", "version": "1.0.0" },
+  "webhooks": { "userFetched": { "post": { "operationId": "UserService_GetUser", "responses": { "200": { "description": "ok" } } } } }
+}`,
+			where: `post webhooks."userFetched" in b.json`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Merge([]Input{
+				{Name: "a.json", Data: []byte(a)},
+				{Name: "b.json", Data: []byte(tc.b)},
+			})
+			if err == nil {
+				t.Fatal("expected error on duplicate operationId, got nil")
+			}
+			for _, want := range []string{`"UserService_GetUser"`, `get paths."/v1/users/{id}" in a.json`, tc.where} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error should mention %s; got: %v", want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestMerge_ComponentCollisionConflictingValues(t *testing.T) {
 	a := `{
   "openapi": "3.1.0",
@@ -273,7 +324,7 @@ func TestMerge_InfoIdentical(t *testing.T) {
 	body := `{
   "openapi": "3.1.0",
   "info": { "title": "shared", "version": "1.0.0" },
-  "paths": { "/PATH": { "get": { "operationId": "Op_X", "responses": { "200": { "description": "ok" } } } } }
+  "paths": { "/PATH": { "get": { "operationId": "Op_PATH", "responses": { "200": { "description": "ok" } } } } }
 }`
 	a := strings.ReplaceAll(body, "PATH", "a")
 	b := strings.ReplaceAll(body, "PATH", "b")
