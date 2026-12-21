@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -120,6 +121,23 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 			return []byte("null"), nil
 		}
 
+		// Unlike an unset response_body, a bytes element is present even
+		// when nil. ProtoJSON encodes it as an empty base64 string.
+		if list, ok := rv.Interface().([][]byte); ok {
+			var normalized [][]byte
+			for i, b := range list {
+				if b == nil {
+					if normalized == nil {
+						normalized = slices.Clone(list)
+					}
+					normalized[i] = []byte{}
+				}
+			}
+			if normalized != nil {
+				return json.Marshal(normalized)
+			}
+		}
+
 		if rv.Type().Elem().Implements(protoMessageType) {
 			var buf bytes.Buffer
 			if err := buf.WriteByte('['); err != nil {
@@ -196,8 +214,15 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 
 	if rv.Kind() == reflect.Map {
 		m := make(map[string]*json.RawMessage)
+		// Stream chunks use map[string]any, where a nil response_body
+		// must keep its standalone semantics.
+		bytesMap := rv.Type().Elem() == reflect.TypeFor[[]byte]()
 		for _, k := range rv.MapKeys() {
-			buf, err := j.Marshal(rv.MapIndex(k).Interface())
+			value := rv.MapIndex(k)
+			if bytesMap && value.IsNil() {
+				value = reflect.ValueOf([]byte{})
+			}
+			buf, err := j.Marshal(value.Interface())
 			if err != nil {
 				return nil, err
 			}

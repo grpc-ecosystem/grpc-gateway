@@ -210,6 +210,49 @@ func TestJSONPbMarshalNonFiniteFloatNonProto(t *testing.T) {
 	}
 }
 
+func TestJSONPbMarshalBytesInCollections(t *testing.T) {
+	for _, emit := range []bool{false, true} {
+		m := runtime.JSONPb{MarshalOptions: protojson.MarshalOptions{EmitUnpopulated: emit}}
+		list := [][]byte{nil, {}, {1}}
+		fields := map[string][]byte{"a": nil, "b": {}, "c": {1}}
+		for _, tc := range []struct {
+			in   any
+			want string
+		}{
+			{list, `["","","AQ=="]`},
+			{fields, `{"a":"","b":"","c":"AQ=="}`},
+			{map[int32][]byte{1: nil}, `{"1":""}`},
+			{[]byte(nil), ""},
+		} {
+			got, err := m.Marshal(tc.in)
+			if err != nil || string(got) != tc.want {
+				t.Errorf("EmitUnpopulated=%v: Marshal(%#v) = %q, %v; want %q", emit, tc.in, got, err, tc.want)
+			}
+		}
+		if list[0] != nil || fields["a"] != nil {
+			t.Error("Marshal modified its input")
+		}
+	}
+}
+
+func TestJSONPbMarshalStreamBytes(t *testing.T) {
+	// ForwardResponseStream wraps response_body in a result object.
+	m := &runtime.JSONPb{}
+	for _, tc := range []struct {
+		body any
+		want string
+	}{
+		{[]byte(nil), `{"result":null}`},
+		{[][]byte{nil}, `{"result":[""]}`},
+		{map[string][]byte{"a": nil}, `{"result":{"a":""}}`},
+	} {
+		got, err := m.Marshal(map[string]any{"result": tc.body})
+		if err != nil || string(got) != tc.want {
+			t.Errorf("Marshal stream chunk (%T) = %q, %v; want %q", tc.body, got, err, tc.want)
+		}
+	}
+}
+
 func TestJSONPbMarshalNilBytes(t *testing.T) {
 	// A response_body naming an unset bytes field hands marshalNonProtoField a
 	// nil []byte. It must be written neither as an empty list (with
