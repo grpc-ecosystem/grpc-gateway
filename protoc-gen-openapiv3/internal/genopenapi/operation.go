@@ -439,7 +439,7 @@ func buildResponses(b *schemaBuilder, m *descriptor.Method, binding *descriptor.
 		if desc == "" {
 			desc = "A successful response."
 		}
-		if m.ResponseType.FQMN() == httpBodyFQMN && binding.ResponseBody == nil {
+		if isHTTPBodyResponse(m, binding) {
 			// The runtime writes the data of a google.api.HttpBody as the
 			// raw response body, with its content_type as the Content-Type,
 			// both for a single response and for each message of a stream.
@@ -459,7 +459,7 @@ func buildResponses(b *schemaBuilder, m *descriptor.Method, binding *descriptor.
 				b.ensureMessageSchema(m.ResponseType)
 				schema = NewSchemaRef(schemaName(m.ResponseType.FQMN()))
 			}
-			if m.GetServerStreaming() && m.ResponseType.FQMN() != httpBodyFQMN {
+			if m.GetServerStreaming() {
 				desc += " (streaming responses)"
 				schema = streamResultSchema(b, m, schema)
 			}
@@ -472,6 +472,19 @@ func buildResponses(b *schemaBuilder, m *descriptor.Method, binding *descriptor.
 		resp.Default = &ResponseRef{Value: NewResponse("An unexpected error response.").WithJSONSchema(NewSchemaRef(statusSchemaName))}
 	}
 	return resp
+}
+
+// isHTTPBodyResponse reports whether the response body of a binding is a
+// google.api.HttpBody: the field selected by response_body if there is one,
+// the response message otherwise. A repeated HttpBody field is not, since the
+// runtime writes it as a JSON array.
+func isHTTPBodyResponse(m *descriptor.Method, binding *descriptor.Binding) bool {
+	if binding.ResponseBody == nil || len(binding.ResponseBody.FieldPath) == 0 {
+		return m.ResponseType.FQMN() == httpBodyFQMN
+	}
+	field := binding.ResponseBody.FieldPath[len(binding.ResponseBody.FieldPath)-1].Target
+	return field.GetTypeName() == httpBodyFQMN &&
+		field.GetLabel() != descriptorpb.FieldDescriptorProto_LABEL_REPEATED
 }
 
 // applyResponseOverrides adds the responses declared on an openapiv3_operation

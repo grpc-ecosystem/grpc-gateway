@@ -541,7 +541,8 @@ valid responses.
 RPCs returning `google.api.HttpBody` emit a `200` whose content is `*/*`
 with no schema. The runtime writes the message's `data` as the raw response
 body, with its `content_type` as the `Content-Type`, so the response can be
-of any media type.
+of any media type. The same goes for a `response_body` that selects a
+`google.api.HttpBody` field.
 
 ### Error responses
 
