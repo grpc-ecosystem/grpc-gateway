@@ -20,6 +20,8 @@ syntax = "proto3";
 
 package helloworld;
 
+option go_package = "github.com/myuser/myrepo/proto/helloworld";
+
 // The greeting service definition
 service Greeter {
   // Sends a greeting

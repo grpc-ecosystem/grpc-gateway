@@ -79,7 +79,7 @@ If we know what fields we want to update then we can use PATCH with field mask a
 
 ```sh
 $ curl \
-  --data '{"abe":{"singleNested":{"amount":457},"stringValue":"some value that will not get updated because not in the field mask"},"updateMask":"singleNested"}}' \
+  --data '{"abe":{"singleNested":{"amount":457},"stringValue":"some value that will not get updated because not in the field mask"},"updateMask":"singleNested"}' \
   -X PATCH \
   http://address:port/v2a/example/a_bit_of_everything/1
 ```

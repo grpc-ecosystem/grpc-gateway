@@ -361,7 +361,7 @@ To generate enums as integers instead of strings, use `enums_as_ints`.
     "description": " - Example enums",
     "in": "query",
     "required": false,
-    "type": "int",
+    "type": "integer",
     "enum": [
         0,
         1
