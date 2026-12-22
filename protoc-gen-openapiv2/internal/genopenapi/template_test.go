@@ -675,8 +675,8 @@ func TestMessageToQueryParameters(t *testing.T) {
 
 // TestMessageToQueryParametersWithOneOfPathParams checks that when a member of a
 // oneof group is bound to a path parameter, the other members of that same group
-// are not emitted as query parameters, while oneof groups in nested messages are
-// left untouched.
+// are not emitted as query parameters, at the top level and in nested messages,
+// while the oneof groups of other messages are left untouched.
 func TestMessageToQueryParametersWithOneOfPathParams(t *testing.T) {
 	// simpleMessageDescs mirrors the SimpleMessage/Embedded pair used by the echo
 	// service example, which is the canonical reproduction of the reported issue.
@@ -909,6 +909,68 @@ func TestMessageToQueryParametersWithOneOfPathParams(t *testing.T) {
 			Params: []openapiParameterObject{
 				{
 					Name:     "id.extra",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+				},
+			},
+		},
+		{
+			// The path parameter sets a member of Embedded's oneof "mark" in status,
+			// and none in no, which is of the same type.
+			Descr:      "oneof sibling of a nested path parameter is omitted",
+			PathParams: []string{"status.note"},
+			MsgDescs:   simpleMessageDescs(),
+			Message:    "SimpleMessage",
+			Params: []openapiParameterObject{
+				{
+					Name:     "id",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+				},
+				{
+					Name:     "num",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+					Format:   "int64",
+				},
+				{
+					Name:     "line_num",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+					Format:   "int64",
+				},
+				{
+					Name:     "lang",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+				},
+				{
+					Name:     "en",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+					Format:   "int64",
+				},
+				{
+					Name:     "no.progress",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+					Format:   "int64",
+				},
+				{
+					Name:     "no.note",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+				},
+				{
+					Name:     "resource_id",
 					In:       "query",
 					Required: false,
 					Type:     "string",
