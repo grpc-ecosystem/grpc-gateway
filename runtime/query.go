@@ -638,7 +638,8 @@ func parseMessage(msgDescriptor protoreflect.MessageDescriptor, value string) (p
 				// "a,,b", or one carrying a space or punctuation would
 				// otherwise reach the backend, which cannot act on it, in a
 				// mask the same request would be refused for in its body.
-				if !protoreflect.FullName(snake).IsValid() {
+				// The one exception is "*", which AIP-134 defines as a full replacement.
+				if snake != "*" && !protoreflect.FullName(snake).IsValid() {
 					return protoreflect.Value{}, fmt.Errorf("google.protobuf.FieldMask.paths contains invalid path: %q", path)
 				}
 				fm.Paths = append(fm.Paths, snake)

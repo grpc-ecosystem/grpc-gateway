@@ -1059,6 +1059,44 @@ func TestPopulateParametersFieldMask(t *testing.T) {
 			want:    &examplepb.Proto3Message{},
 			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "1float_value"`),
 		},
+		{
+			name:   "a wildcard",
+			values: url.Values{"fieldmask_value": {"*"}},
+			want: &examplepb.Proto3Message{
+				FieldmaskValue: &field_mask.FieldMask{Paths: []string{"*"}},
+			},
+		},
+		{
+			name:   "a wildcard between paths",
+			values: url.Values{"fieldmask_value": {"floatValue,*,double_value"}},
+			want: &examplepb.Proto3Message{
+				FieldmaskValue: &field_mask.FieldMask{Paths: []string{"float_value", "*", "double_value"}},
+			},
+		},
+		{
+			name:    "an invalid path after a wildcard",
+			values:  url.Values{"fieldmask_value": {"*,float value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "float value"`),
+		},
+		{
+			name:    "a space before a wildcard",
+			values:  url.Values{"fieldmask_value": {"float_value, *"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: " *"`),
+		},
+		{
+			name:    "a double wildcard",
+			values:  url.Values{"fieldmask_value": {"**"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "**"`),
+		},
+		{
+			name:    "a wildcard path segment",
+			values:  url.Values{"fieldmask_value": {"nested_field.*"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "nested_field.*"`),
+		},
 	} {
 		t.Run(spec.name, func(t *testing.T) {
 			msg := spec.want.ProtoReflect().New().Interface()
