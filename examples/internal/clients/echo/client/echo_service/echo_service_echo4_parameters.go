@@ -99,11 +99,6 @@ type EchoServiceEcho4Params struct {
 	// StatusNote.
 	StatusNote string
 
-	// StatusProgress.
-	//
-	// Format: int64
-	StatusProgress *string
-
 	timeout    time.Duration
 	Context    context.Context
 	HTTPClient *http.Client
@@ -267,17 +262,6 @@ func (o *EchoServiceEcho4Params) SetStatusNote(statusNote string) {
 	o.StatusNote = statusNote
 }
 
-// WithStatusProgress adds the statusProgress to the echo service echo4 params
-func (o *EchoServiceEcho4Params) WithStatusProgress(statusProgress *string) *EchoServiceEcho4Params {
-	o.SetStatusProgress(statusProgress)
-	return o
-}
-
-// SetStatusProgress adds the statusProgress to the echo service echo4 params
-func (o *EchoServiceEcho4Params) SetStatusProgress(statusProgress *string) {
-	o.StatusProgress = statusProgress
-}
-
 // WriteToRequest writes these params to a swagger request
 func (o *EchoServiceEcho4Params) WriteToRequest(r runtime.ClientRequest, reg strfmt.Registry) error {
 
@@ -418,23 +402,6 @@ func (o *EchoServiceEcho4Params) WriteToRequest(r runtime.ClientRequest, reg str
 	// path param status.note
 	if err := r.SetPathParam("status.note", o.StatusNote); err != nil {
 		return err
-	}
-
-	if o.StatusProgress != nil {
-
-		// query param status.progress
-		var qrStatusProgress string
-
-		if o.StatusProgress != nil {
-			qrStatusProgress = *o.StatusProgress
-		}
-		qStatusProgress := qrStatusProgress
-		if qStatusProgress != "" {
-
-			if err := r.SetQueryParam("status.progress", qStatusProgress); err != nil {
-				return err
-			}
-		}
 	}
 
 	if len(res) > 0 {

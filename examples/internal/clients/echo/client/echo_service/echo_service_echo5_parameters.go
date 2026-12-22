@@ -81,11 +81,6 @@ type EchoServiceEcho5Params struct {
 	// NoNote.
 	NoNote string
 
-	// NoProgress.
-	//
-	// Format: int64
-	NoProgress *string
-
 	// Num.
 	//
 	// Format: int64
@@ -219,17 +214,6 @@ func (o *EchoServiceEcho5Params) WithNoNote(noNote string) *EchoServiceEcho5Para
 // SetNoNote adds the noNote to the echo service echo5 params
 func (o *EchoServiceEcho5Params) SetNoNote(noNote string) {
 	o.NoNote = noNote
-}
-
-// WithNoProgress adds the noProgress to the echo service echo5 params
-func (o *EchoServiceEcho5Params) WithNoProgress(noProgress *string) *EchoServiceEcho5Params {
-	o.SetNoProgress(noProgress)
-	return o
-}
-
-// SetNoProgress adds the noProgress to the echo service echo5 params
-func (o *EchoServiceEcho5Params) SetNoProgress(noProgress *string) {
-	o.NoProgress = noProgress
 }
 
 // WithNum adds the num to the echo service echo5 params
@@ -372,23 +356,6 @@ func (o *EchoServiceEcho5Params) WriteToRequest(r runtime.ClientRequest, reg str
 	// path param no.note
 	if err := r.SetPathParam("no.note", o.NoNote); err != nil {
 		return err
-	}
-
-	if o.NoProgress != nil {
-
-		// query param no.progress
-		var qrNoProgress string
-
-		if o.NoProgress != nil {
-			qrNoProgress = *o.NoProgress
-		}
-		qNoProgress := qrNoProgress
-		if qNoProgress != "" {
-
-			if err := r.SetQueryParam("no.progress", qNoProgress); err != nil {
-				return err
-			}
-		}
 	}
 
 	if o.Num != nil {
