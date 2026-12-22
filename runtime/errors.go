@@ -84,8 +84,7 @@ func HTTPError(ctx context.Context, mux *ServeMux, marshaler Marshaler, w http.R
 // HTTPStreamError uses the mux-configured stream error handler to notify error to the client without closing the connection.
 func HTTPStreamError(ctx context.Context, mux *ServeMux, marshaler Marshaler, w http.ResponseWriter, r *http.Request, err error) {
 	st := mux.streamErrorHandler(ctx, err)
-	msg := errorChunk(st)
-	buf, err := marshaler.Marshal(msg)
+	buf, err := marshalStreamError(marshaler, st)
 	if err != nil {
 		grpclog.Errorf("Failed to marshal an error: %v", err)
 		return

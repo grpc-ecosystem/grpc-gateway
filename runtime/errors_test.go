@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 )
 
 func TestDefaultHTTPError(t *testing.T) {
@@ -134,6 +135,15 @@ func TestDefaultHTTPError(t *testing.T) {
 	}
 }
 
+// quotaExceeded returns a status with one empty detail of the given type.
+func quotaExceeded(detailType string) *status.Status {
+	return status.FromProto(&statuspb.Status{
+		Code:    int32(codes.ResourceExhausted),
+		Message: "quota exceeded",
+		Details: []*anypb.Any{{TypeUrl: "type.googleapis.com/" + detailType}},
+	})
+}
+
 func TestHTTPStreamError(t *testing.T) {
 	ctx := context.Background()
 
@@ -154,6 +164,18 @@ func TestHTTPStreamError(t *testing.T) {
 			err:              status.Error(codes.InvalidArgument, "invalid request"),
 			expectedStatus:   status.New(codes.InvalidArgument, "invalid request"),
 			expectedResponse: []byte(`{"error":{"code":3,"message":"invalid request"}}`),
+		},
+		{
+			name:             "Error with details",
+			err:              quotaExceeded("google.rpc.ErrorInfo").Err(),
+			expectedStatus:   quotaExceeded("google.rpc.ErrorInfo"),
+			expectedResponse: []byte(`{"error":{"code":8,"message":"quota exceeded","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo"}]}}`),
+		},
+		{
+			name:             "Error with details of an unknown type",
+			err:              quotaExceeded("example.Unknown").Err(),
+			expectedStatus:   quotaExceeded("example.Unknown"),
+			expectedResponse: []byte(`{"error":{"code":8,"message":"quota exceeded"}}`),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
