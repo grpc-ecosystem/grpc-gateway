@@ -637,6 +637,10 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 			pathParams, err := h.pat.matchAndEscape(comps, verb, unescapingMode, s.strictDeepWildcard)
 			if err != nil {
+				// Checked first because errors.As allocates on every call.
+				if errors.Is(err, ErrNotMatch) {
+					continue
+				}
 				var mse MalformedSequenceError
 				if ok := errors.As(err, &mse); ok {
 					_, outboundMarshaler := MarshalerForRequest(s, r)
