@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -5446,7 +5447,7 @@ func TestApplyTemplateWithRequestAndBodyParameters(t *testing.T) {
 // allowing additional properties.
 func TestApplyTemplateProtobufAny(t *testing.T) {
 	// checkProtobufAnyFormat verifies the only property should be @type and additional properties are allowed
-	checkProtobufAnyFormat := func(t *testing.T, protobufAny openapiSchemaObject) {
+	checkProtobufAnyFormat := func(t *testing.T, protobufAny openapiSchemaObject, wantRequired []string) {
 		t.Helper()
 
 		anyPropsJSON, err := protobufAny.Properties.MarshalJSON()
@@ -5473,6 +5474,10 @@ func TestApplyTemplateProtobufAny(t *testing.T) {
 			t.Errorf("protobufAny.AdditionalProperties = nil, want not-nil")
 		}
 
+		if !slices.Equal(protobufAny.Required, wantRequired) {
+			t.Errorf("protobufAny.Required = %q, want %q", protobufAny.Required, wantRequired)
+		}
+
 		for _, format := range []Format{FormatJSON, FormatYAML} {
 			t.Run(string(format), func(t *testing.T) {
 				var output bytes.Buffer
@@ -5496,6 +5501,9 @@ func TestApplyTemplateProtobufAny(t *testing.T) {
 				if got := definition["additionalProperties"]; got != true {
 					t.Errorf("protobuf Any additionalProperties = %#v, want true", got)
 				}
+				if got, ok := definition["required"]; ok && len(wantRequired) == 0 {
+					t.Errorf("protobuf Any required = %#v, want it to be omitted", got)
+				}
 			})
 		}
 	}
@@ -5503,11 +5511,25 @@ func TestApplyTemplateProtobufAny(t *testing.T) {
 	type args struct {
 		regConfig      func(registry *descriptor.Registry)
 		msgContainsAny bool
+		openAPIOptions *openapiconfig.OpenAPIOptions
+	}
+	anyFieldOptions := &openapiconfig.OpenAPIOptions{
+		Field: []*openapiconfig.OpenAPIFieldOption{
+			{
+				Field:  "google.protobuf.Any.type_url",
+				Option: &openapi_options.JSONSchema{Required: []string{"@type"}},
+			},
+			{
+				Field:  "google.protobuf.Any.value",
+				Option: &openapi_options.JSONSchema{Required: []string{"value"}},
+			},
+		},
 	}
 	tests := []struct {
 		name               string
 		args               args
 		wantNumDefinitions int
+		wantRequired       []string
 	}{
 		{
 			// our proto schema doesn't directly use protobufAny, but it is implicitly used by rpcStatus being
@@ -5548,6 +5570,65 @@ func TestApplyTemplateProtobufAny(t *testing.T) {
 			},
 			wantNumDefinitions: 4,
 		},
+		{
+			// under proto3 field semantics type_url and value are required fields, but @type replaces both properties
+			name: "protobufAny_with_proto3_field_semantics_and_proto_names",
+			args: args{
+				regConfig: func(reg *descriptor.Registry) {
+					reg.SetUseProto3FieldSemantics(true)
+					reg.SetUseJSONNamesForFields(false)
+				},
+			},
+			wantNumDefinitions: 4,
+		},
+		{
+			name: "protobufAny_with_proto3_field_semantics_and_json_names",
+			args: args{
+				regConfig: func(reg *descriptor.Registry) {
+					reg.SetUseProto3FieldSemantics(true)
+					reg.SetUseJSONNamesForFields(true)
+				},
+			},
+			wantNumDefinitions: 4,
+		},
+		{
+			// configured required names are kept, a packed well-known type does have a value
+			name: "protobufAny_with_proto3_field_semantics_and_required_message_option",
+			args: args{
+				regConfig: func(reg *descriptor.Registry) {
+					reg.SetUseProto3FieldSemantics(true)
+				},
+				openAPIOptions: &openapiconfig.OpenAPIOptions{
+					Message: []*openapiconfig.OpenAPIMessageOption{{
+						Message: "google.protobuf.Any",
+						Option: &openapi_options.Schema{
+							JsonSchema: &openapi_options.JSONSchema{Required: []string{"@type", "value"}},
+						},
+					}},
+				},
+			},
+			wantNumDefinitions: 4,
+			wantRequired:       []string{"@type", "value"},
+		},
+		{
+			name: "protobufAny_with_proto3_field_semantics_and_required_field_options",
+			args: args{
+				regConfig: func(reg *descriptor.Registry) {
+					reg.SetUseProto3FieldSemantics(true)
+				},
+				openAPIOptions: anyFieldOptions,
+			},
+			wantNumDefinitions: 4,
+			wantRequired:       []string{"@type", "value"},
+		},
+		{
+			name: "protobufAny_with_required_field_options",
+			args: args{
+				openAPIOptions: anyFieldOptions,
+			},
+			wantNumDefinitions: 4,
+			wantRequired:       []string{"@type", "value"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -5556,10 +5637,11 @@ func TestApplyTemplateProtobufAny(t *testing.T) {
 				Name: proto.String("ExampleMessage"),
 				Field: []*descriptorpb.FieldDescriptorProto{
 					{
-						Name:   proto.String("name"),
-						Label:  descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
-						Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
-						Number: proto.Int32(1),
+						Name:     proto.String("name"),
+						JsonName: proto.String("name"),
+						Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+						Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+						Number:   proto.Int32(1),
 					},
 				},
 			}
@@ -5657,6 +5739,9 @@ func TestApplyTemplateProtobufAny(t *testing.T) {
 			if err != nil {
 				t.Fatalf("failed to load code generator request: %v", err)
 			}
+			if err := reg.RegisterOpenAPIOptions(tt.args.openAPIOptions); err != nil {
+				t.Fatalf("failed to register OpenAPI options: %v", err)
+			}
 
 			target, err := reg.LookupFile(file.GetName())
 			if err != nil {
@@ -5677,7 +5762,7 @@ func TestApplyTemplateProtobufAny(t *testing.T) {
 				t.Error("expecting Definitions to contain protobufAny")
 			}
 
-			checkProtobufAnyFormat(t, protobufAny)
+			checkProtobufAnyFormat(t, protobufAny, tt.wantRequired)
 
 			// If there was a failure, print out the input and the json result for debugging.
 			if t.Failed() {

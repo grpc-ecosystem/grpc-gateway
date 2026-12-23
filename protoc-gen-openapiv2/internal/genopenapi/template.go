@@ -930,7 +930,7 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 	}
 
 	if msg.FQMN() == ".google.protobuf.Any" {
-		transformAnyForJSON(&schema, reg.GetUseJSONNamesForFields())
+		transformAnyForJSON(&schema, reg.GetUseJSONNamesForFields(), inferredRequiredFields(msg, reg))
 	}
 
 	return schema, nil
@@ -977,7 +977,8 @@ func renderFieldAsDefinition(f *descriptor.Field, reg *descriptor.Registry, refs
 // transformAnyForJSON should be called when the schema object represents a google.protobuf.Any, and will replace the
 // Properties slice with a single value for '@type'. We mutate the incorrectly named field so that we inherit the same
 // documentation as specified on the original field in the protobuf descriptors.
-func transformAnyForJSON(schema *openapiSchemaObject, useJSONNames bool) {
+// The names in inferredRequired, which refer to the replaced properties, are removed from the Required slice.
+func transformAnyForJSON(schema *openapiSchemaObject, useJSONNames bool, inferredRequired []string) {
 	var typeFieldName string
 	if useJSONNames {
 		typeFieldName = "typeUrl"
@@ -987,6 +988,9 @@ func transformAnyForJSON(schema *openapiSchemaObject, useJSONNames bool) {
 
 	for _, property := range *schema.Properties {
 		if property.Key == typeFieldName {
+			schema.Required = slices.DeleteFunc(schema.Required, func(name string) bool {
+				return slices.Contains(inferredRequired, name)
+			})
 			schema.AdditionalProperties = openapiAdditionalPropertiesAllowed(true)
 			schema.Properties = &openapiSchemaObjectProperties{keyVal{
 				Key:   "@type",
@@ -995,6 +999,32 @@ func transformAnyForJSON(schema *openapiSchemaObject, useJSONNames bool) {
 			break
 		}
 	}
+}
+
+// inferredRequiredFields returns the names of the fields of msg that are only required because of
+// use_proto3_field_semantics, and not because the OpenAPI options of msg or of one of its fields say so.
+func inferredRequiredFields(msg *descriptor.Message, reg *descriptor.Registry) []string {
+	if !reg.GetUseProto3FieldSemantics() {
+		return nil
+	}
+
+	var configured []string
+	if opts, err := getMessageOpenAPIOption(reg, msg); err == nil {
+		configured = append(configured, opts.GetJsonSchema().GetRequired()...)
+	}
+	for _, f := range msg.Fields {
+		if opts, err := getFieldOpenAPIOption(reg, f); err == nil {
+			configured = append(configured, opts.GetRequired()...)
+		}
+	}
+
+	var inferred []string
+	for _, f := range msg.Fields {
+		if name := reg.FieldName(f); !slices.Contains(configured, name) && !slices.Contains(configured, f.GetName()) {
+			inferred = append(inferred, name)
+		}
+	}
+	return inferred
 }
 
 func renderMessagesAsDefinition(messages messageMap, d openapiDefinitionsObject, reg *descriptor.Registry, customRefs refMap, pathParams []descriptor.Parameter) error {
