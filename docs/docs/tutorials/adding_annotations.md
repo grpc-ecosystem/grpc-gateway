@@ -18,6 +18,8 @@ syntax = "proto3";
 
 package helloworld;
 
+option go_package = "github.com/myuser/myrepo/proto/helloworld";
+
 import "google/api/annotations.proto";
 
 // Here is the overall greeting service definition where we define all our endpoints
@@ -83,7 +85,7 @@ And that's it! Now if you run:
 $ buf generate
 ```
 
-It should produce a `*.gw.pb.go` file.
+It should produce a `*.pb.gw.go` file.
 
 ### Using `protoc`
 
@@ -110,7 +112,7 @@ $ protoc -I ./proto \
   ./proto/helloworld/hello_world.proto
 ```
 
-This should generate a `*.gw.pb.go` file.
+This should generate a `*.pb.gw.go` file.
 
 We also need to add and serve the gRPC-Gateway mux in our `main.go` file.
 
@@ -199,7 +201,7 @@ $ go run main.go
 Then we use cURL to send HTTP requests:
 
 ```sh
-$ curl -X POST -k http://localhost:8090/v1/example/echo -d '{"name": " hello"}'
+$ curl -X POST -k http://localhost:8090/v1/example/echo -d '{"name": "hello"}'
 ```
 
 ```

@@ -41,7 +41,7 @@ service HttpBodyExampleService {
 ## Example service implementation
 
 ```go
-func (*HttpBodyExampleService) Helloworld(ctx context.Context, in *empty.Empty) (*httpbody.HttpBody, error) {
+func (*HttpBodyExampleService) HelloWorld(ctx context.Context, in *empty.Empty) (*httpbody.HttpBody, error) {
 	return &httpbody.HttpBody{
 		ContentType: "text/html",
 		Data:        []byte("Hello World"),
