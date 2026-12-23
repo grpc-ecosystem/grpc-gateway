@@ -508,6 +508,11 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 		if !isVisible(getFieldVisibilityOption(nestedField), reg) {
 			continue
 		}
+		// As at the top level, skip the other members of a oneof group of which
+		// a path parameter sets one.
+		if isPathSameOneOf(nestedPathParams, nestedField) {
+			continue
+		}
 
 		fieldName := reg.FieldName(field)
 		p, err := nestedQueryParams(msg, nestedField, prefix+fieldName+".", reg, nestedPathParams, body, touchedOut)

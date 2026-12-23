@@ -579,13 +579,6 @@
             "format": "int64"
           },
           {
-            "name": "status.progress",
-            "in": "query",
-            "required": false,
-            "type": "string",
-            "format": "int64"
-          },
-          {
             "name": "en",
             "in": "query",
             "required": false,
@@ -694,13 +687,6 @@
             "in": "query",
             "required": false,
             "type": "string"
-          },
-          {
-            "name": "no.progress",
-            "in": "query",
-            "required": false,
-            "type": "string",
-            "format": "int64"
           },
           {
             "name": "resourceId",
