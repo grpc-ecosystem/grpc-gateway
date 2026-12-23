@@ -1632,6 +1632,36 @@ func TestGenerate_WKTObjectQueryParams(t *testing.T) {
 	}
 }
 
+// TestGenerate_WKTRequestBody checks that a method taking a well-known type
+// with body: "*" describes the JSON form the runtime decodes, for example any
+// JSON object for google.protobuf.Struct, and not the fields of the message.
+func TestGenerate_WKTRequestBody(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/wkt_request_body.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Paths map[string]map[string]struct {
+			RequestBody json.RawMessage `json:"requestBody"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	for path, schema := range map[string]string{
+		"/v1/events": `{"type": "object"}`,
+		"/v1/time":   `{"type": "string", "format": "date-time"}`,
+		"/v1/name":   `{"type": "string"}`,
+	} {
+		assertJSONEqual(t, doc.Paths[path]["post"].RequestBody, []byte(`{
+			"required": true,
+			"content": {"application/json": {"schema": `+schema+`}}
+		}`))
+	}
+}
+
 // TestGenerate_AnyAndListValueQueryParams checks that google.protobuf.Any and
 // google.protobuf.ListValue query parameters are expanded into their fields.
 // The runtime can't read either from a single query value ("?detail={...}"
