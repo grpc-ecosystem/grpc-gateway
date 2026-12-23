@@ -63,6 +63,7 @@ go_test(
         "@com_github_google_go_cmp//cmp",
         "@in_yaml_go_yaml_v4//:yaml",
         "@org_golang_google_genproto_googleapis_api//annotations",
+        "@org_golang_google_genproto_googleapis_api//httpbody",
         "@org_golang_google_genproto_googleapis_api//visibility",
         "@org_golang_google_protobuf//encoding/protojson",
         "@org_golang_google_protobuf//encoding/prototext",

@@ -1990,7 +1990,13 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					// schema.Properties{} renders it as
 					// well, without a definition
 					wknSchemaCore, isWkn := wktSchemas[meth.ResponseType.FQMN()]
-					if !isWkn {
+					if meth.ResponseType.FQMN() == ".google.api.HttpBody" {
+						// The runtime writes the data of an HttpBody as the raw
+						// response body, not as a JSON object.
+						responseSchema.Type = "string"
+						responseSchema.Format = "binary"
+						responseSchema.Title = "Free form byte stream"
+					} else if !isWkn {
 						if err := responseSchema.setRefFromFQN(meth.ResponseType.FQMN(), reg); err != nil {
 							return err
 						}

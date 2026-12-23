@@ -16,10 +16,12 @@ import (
 	openapi_options "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options"
 	"go.yaml.in/yaml/v4"
 
+	"google.golang.org/genproto/googleapis/api/httpbody"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/pluginpb"
@@ -3501,6 +3503,78 @@ func TestGenerateServerStreamingResultSchema(t *testing.T) {
 			if v, ok := schema[key]; ok {
 				t.Errorf("%s: stream result object has %s %v, want none", path, key, v)
 			}
+		}
+	}
+}
+
+// TestGenerateHttpBodyResponse checks that a unary method returning
+// google.api.HttpBody is described like a streaming one: the runtime writes
+// the data field as the raw response body, not as a JSON object.
+func TestGenerateHttpBodyResponse(t *testing.T) {
+	t.Parallel()
+
+	const in = `
+	file_to_generate: "files.proto"
+	proto_file: {
+		name: "files.proto"
+		package: "example"
+		dependency: "google/api/httpbody.proto"
+		dependency: "google/protobuf/empty.proto"
+		service: {
+			name: "FileService"
+			method: {
+				name: "GetFile"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".google.api.HttpBody"
+				options: {
+					[google.api.http]: {
+						get: "/file"
+					}
+				}
+			}
+			method: {
+				name: "StreamFile"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".google.api.HttpBody"
+				server_streaming: true
+				options: {
+					[google.api.http]: {
+						get: "/file:stream"
+					}
+				}
+			}
+		}
+		options: {
+			go_package: "github.com/example/x"
+		}
+	}`
+
+	var req pluginpb.CodeGeneratorRequest
+	if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+		t.Fatalf("failed to unmarshal input: %s", err)
+	}
+	req.ProtoFile = append([]*descriptorpb.FileDescriptorProto{
+		protodesc.ToFileDescriptorProto(anypb.File_google_protobuf_any_proto),
+		protodesc.ToFileDescriptorProto(emptypb.File_google_protobuf_empty_proto),
+		protodesc.ToFileDescriptorProto(httpbody.File_google_api_httpbody_proto),
+	}, req.ProtoFile...)
+	resp := requireGenerate(t, &req, genopenapi.FormatJSON, false, false, false)
+
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Schema map[string]any
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+		t.Fatalf("failed to parse output: %s", err)
+	}
+
+	for _, path := range []string{"/file", "/file:stream"} {
+		schema := doc.Paths[path]["get"].Responses["200"].Schema
+		if schema["type"] != "string" || schema["format"] != "binary" || schema["$ref"] != nil {
+			t.Errorf("%s: got response schema %v, want a binary string", path, schema)
 		}
 	}
 }
