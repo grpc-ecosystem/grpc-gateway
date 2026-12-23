@@ -38,6 +38,17 @@ proto_file: {
       json_name: "id"
     }
   }
+  message_type: {
+    name: "MediaResponse"
+    field: {
+      name: "file"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".google.api.HttpBody"
+      json_name: "file"
+    }
+  }
   service: {
     name: "MediaService"
     method: {
@@ -57,6 +68,29 @@ proto_file: {
       options: {
         [google.api.http]: {
           get: "/v1/media/{id}:download"
+        }
+      }
+      server_streaming: true
+    }
+    method: {
+      name: "GetFile"
+      input_type: ".media.v1.MediaRequest"
+      output_type: ".media.v1.MediaResponse"
+      options: {
+        [google.api.http]: {
+          get: "/v1/media/{id}/file"
+          response_body: "file"
+        }
+      }
+    }
+    method: {
+      name: "StreamFile"
+      input_type: ".media.v1.MediaRequest"
+      output_type: ".media.v1.MediaResponse"
+      options: {
+        [google.api.http]: {
+          get: "/v1/media/{id}/file:stream"
+          response_body: "file"
         }
       }
       server_streaming: true

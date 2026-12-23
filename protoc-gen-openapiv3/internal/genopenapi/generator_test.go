@@ -1908,9 +1908,10 @@ func TestGenerate_ServerStreaming(t *testing.T) {
 	}
 }
 
-// TestGenerate_HttpBodyResponse checks that methods returning
-// google.api.HttpBody describe the raw bytes the runtime writes: the data
-// field is the response body and content_type is its Content-Type, so the
+// TestGenerate_HttpBodyResponse checks that methods whose response body is a
+// google.api.HttpBody, either the response message itself or the field
+// selected by response_body, describe the raw bytes the runtime writes: the
+// data field is the response body and content_type is its Content-Type, so the
 // 200 response can be of any media type. This holds for every message of a
 // server stream as well.
 func TestGenerate_HttpBodyResponse(t *testing.T) {
@@ -1925,7 +1926,12 @@ func TestGenerate_HttpBodyResponse(t *testing.T) {
 	}
 
 	paths, _ := doc["paths"].(map[string]any)
-	for _, path := range []string{"/v1/media/{id}/thumbnail", "/v1/media/{id}:download"} {
+	for _, path := range []string{
+		"/v1/media/{id}/thumbnail",
+		"/v1/media/{id}:download",
+		"/v1/media/{id}/file",
+		"/v1/media/{id}/file:stream",
+	} {
 		get, _ := paths[path].(map[string]any)["get"].(map[string]any)
 		if get == nil {
 			t.Fatalf("expected GET operation under %s, got: %v", path, paths)
@@ -1939,6 +1945,48 @@ func TestGenerate_HttpBodyResponse(t *testing.T) {
 	schemas, _ := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	if _, ok := schemas["google.api.HttpBody"]; ok {
 		t.Errorf("component schema %q does not describe the response body and must not be emitted", "google.api.HttpBody")
+	}
+}
+
+// TestGenerate_HttpBodyJSONResponse checks the response_body selections that
+// involve google.api.HttpBody but that the runtime still writes as JSON: a
+// repeated HttpBody field, and a field of an HttpBody response, which keeps
+// the result/error wrapper in a stream.
+func TestGenerate_HttpBodyJSONResponse(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/http_body_json.prototext")
+	got := runGenerator(t, req)
+
+	var doc map[string]any
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	paths, _ := doc["paths"].(map[string]any)
+	for path, schema := range map[string]any{
+		"/v1/media/{id}/parts": map[string]any{
+			"type":  "array",
+			"items": map[string]any{"$ref": "#/components/schemas/google.api.HttpBody"},
+		},
+		"/v1/media/{id}/contentType": map[string]any{
+			"type":  "object",
+			"title": "Stream result of google.api.HttpBody",
+			"properties": map[string]any{
+				"result": map[string]any{"type": "string"},
+				"error":  map[string]any{"$ref": "#/components/schemas/google.rpc.Status"},
+			},
+		},
+	} {
+		get, _ := paths[path].(map[string]any)["get"].(map[string]any)
+		if get == nil {
+			t.Fatalf("expected GET operation under %s, got: %v", path, paths)
+		}
+		resp, _ := get["responses"].(map[string]any)["200"].(map[string]any)
+		want := map[string]any{"application/json": map[string]any{"schema": schema}}
+		if diff := cmp.Diff(want, resp["content"]); diff != "" {
+			t.Errorf("%s: 200 response content mismatch (-want +got):\n%s", path, diff)
+		}
 	}
 }
 
