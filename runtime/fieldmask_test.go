@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -357,6 +358,68 @@ func TestFieldMaskFromRequestBodyDeeplyNestedStruct(t *testing.T) {
 			}
 			return ""
 		}())
+	}
+}
+
+// TestFieldMaskFromRequestBodyPathSizeLimit checks that a long key above many
+// leaves cannot make the generated paths grow with the product of the two.
+func TestFieldMaskFromRequestBodyPathSizeLimit(t *testing.T) {
+	// object returns {"<keyLen bytes>":{"k0":1,...}} with the given number of leaves.
+	object := func(keyLen, leaves int) string {
+		var sb strings.Builder
+		sb.WriteString(`{"` + strings.Repeat("a", keyLen) + `":{`)
+		for i := 0; i < leaves; i++ {
+			if i > 0 {
+				sb.WriteByte(',')
+			}
+			fmt.Fprintf(&sb, `"k%d":1`, i)
+		}
+		sb.WriteString("}}")
+		return sb.String()
+	}
+
+	for _, tc := range []struct {
+		name      string
+		input     string
+		wantPaths int
+		wantErr   bool
+	}{
+		{
+			name:    "long key in a Struct",
+			input:   `{"struct_field":` + object(10000, 1000) + `}`,
+			wantErr: true,
+		},
+		{
+			name:    "long key in a Value",
+			input:   `{"value_field":` + object(10000, 1000) + `}`,
+			wantErr: true,
+		},
+		{
+			name:      "large body with more than the minimum of path bytes",
+			input:     `{"struct_field":` + object(40, 100000) + `}`,
+			wantPaths: 100000,
+		},
+		{
+			name:      "one long path",
+			input:     `{"struct_field":` + object(1<<20, 1) + `}`,
+			wantPaths: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fm, err := FieldMaskFromRequestBody(strings.NewReader(tc.input), &examplepb.NonStandardMessage{})
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "field mask paths are too long") {
+					t.Fatalf("got error %v and %d paths, want a path size error", err, len(fm.GetPaths()))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := len(fm.GetPaths()); got != tc.wantPaths {
+				t.Fatalf("got %d paths, want %d", got, tc.wantPaths)
+			}
+		})
 	}
 }
 
