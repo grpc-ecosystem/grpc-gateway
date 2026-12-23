@@ -264,7 +264,7 @@ func handleForwardResponseStreamError(ctx context.Context, wroteHeader bool, mar
 		w.Header().Set("Content-Type", streamContentType(marshaler, msg))
 		w.WriteHeader(HTTPStatusFromCode(st.Code()))
 	}
-	buf, err := marshaler.Marshal(msg)
+	buf, err := marshalStreamError(marshaler, st)
 	if err != nil {
 		grpclog.Errorf("Failed to marshal an error: %v", err)
 		return
@@ -277,6 +277,16 @@ func handleForwardResponseStreamError(ctx context.Context, wroteHeader bool, mar
 		grpclog.Errorf("Failed to send delimiter chunk: %v", err)
 		return
 	}
+}
+
+// marshalStreamError marshals the error chunk of st, without its details if they cannot be marshalled.
+func marshalStreamError(marshaler Marshaler, st *status.Status) ([]byte, error) {
+	buf, err := marshaler.Marshal(errorChunk(st))
+	if err == nil {
+		return buf, nil
+	}
+	grpclog.Errorf("Failed to marshal error %q: %v", st, err)
+	return marshaler.Marshal(errorChunk(status.New(st.Code(), st.Message())))
 }
 
 func errorChunk(st *status.Status) map[string]proto.Message {

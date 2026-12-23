@@ -196,6 +196,43 @@ func TestForwardResponseStream(t *testing.T) {
 	}
 }
 
+func TestForwardResponseStreamErrorWithUnknownDetails(t *testing.T) {
+	const errorChunk = `{"error":{"code":8,"message":"quota exceeded"}}` + "\n"
+	for _, tt := range []struct {
+		name       string
+		msgs       []string
+		statusCode int
+		want       string
+	}{
+		{name: "first", statusCode: http.StatusTooManyRequests, want: errorChunk},
+		{name: "after a message", msgs: []string{"One"}, statusCode: http.StatusOK, want: `{"result":{"id":"One"}}` + "\n" + errorChunk},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+			req := httptest.NewRequest("GET", "/", nil)
+			resp := httptest.NewRecorder()
+			msgs := tt.msgs
+			recv := func() (proto.Message, error) {
+				if len(msgs) == 0 {
+					return nil, quotaExceeded("example.Unknown").Err()
+				}
+				id := msgs[0]
+				msgs = msgs[1:]
+				return &pb.SimpleMessage{Id: id}, nil
+			}
+
+			runtime.ForwardResponseStream(ctx, runtime.NewServeMux(), &runtime.JSONPb{}, resp, req, recv)
+
+			if resp.Code != tt.statusCode {
+				t.Errorf("StatusCode %d want %d", resp.Code, tt.statusCode)
+			}
+			if got := resp.Body.String(); got != tt.want {
+				t.Errorf("ForwardResponseStream() = %q want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // nonFlushingResponseWriter hides the Flush method of the wrapped
 // http.ResponseWriter and has no Unwrap method, so flushing it with
 // http.ResponseController returns http.ErrNotSupported.
