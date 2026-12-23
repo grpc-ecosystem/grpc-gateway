@@ -146,19 +146,22 @@ func PopulateFieldFromPath(msg proto.Message, fieldPathString string, value stri
 	return populateFieldValueFromPath(msg.ProtoReflect(), fieldPath, []string{value}, false)
 }
 
+// normalizeFieldPath replaces the elements of fieldPath with the proto names of
+// the fields they select. Elements after the first one that cannot be followed
+// are kept as they are.
 func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []string {
 	// newFieldPath stays nil while every element is already a proto name, so
 	// the common case returns fieldPath without a copy.
 	var newFieldPath []string
 	for i, fieldName := range fieldPath {
 		fields := msgValue.Descriptor().Fields()
-		fieldDesc := fields.ByTextName(fieldName)
+		// Like protojson, prefer the JSON name: it may be the proto name of another field.
+		fieldDesc := fields.ByJSONName(fieldName)
 		if fieldDesc == nil {
-			fieldDesc = fields.ByJSONName(fieldName)
+			fieldDesc = fields.ByTextName(fieldName)
 		}
 		if fieldDesc == nil {
-			// return initial field path values if no matching  message field was found
-			return fieldPath
+			break
 		}
 
 		if name := string(fieldDesc.Name()); newFieldPath != nil {
@@ -176,7 +179,7 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 
 		// Only singular message fields are allowed
 		if fieldDesc.Message() == nil || fieldDesc.Cardinality() == protoreflect.Repeated {
-			return fieldPath
+			break
 		}
 
 		// Get the nested message
@@ -186,7 +189,7 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 	if newFieldPath == nil {
 		return fieldPath
 	}
-	return newFieldPath
+	return append(newFieldPath, fieldPath[len(newFieldPath):]...)
 }
 
 func populateFieldValueFromPath(msgValue protoreflect.Message, fieldPath []string, values []string, hasMapKey bool) error {
