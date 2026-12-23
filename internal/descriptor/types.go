@@ -259,6 +259,8 @@ type Field struct {
 	FieldMessage *Message
 	// ForcePrefixedName when set to true, prefixes a type with a package prefix.
 	ForcePrefixedName bool
+	// EditionsExplicitPresence reports whether an editions scalar or enum outside a oneof has explicit presence.
+	EditionsExplicitPresence bool
 }
 
 // FQFN returns a fully qualified field name of this field.
@@ -393,12 +395,13 @@ func (p FieldPath) IsNestedProto3() bool {
 	return false
 }
 
-// IsOptionalProto3 indicates whether the FieldPath is a proto3 optional field.
+// IsOptionalProto3 reports whether the path starts with a proto3 optional field
+// or an editions scalar or enum with explicit presence outside a oneof.
 func (p FieldPath) IsOptionalProto3() bool {
 	if len(p) == 0 {
 		return false
 	}
-	return p[0].Target.GetProto3Optional()
+	return p[0].Target.GetProto3Optional() || p[0].Target.EditionsExplicitPresence
 }
 
 // AssignableExpr is an assignable expression in Go to be used to assign a value to the target field.
