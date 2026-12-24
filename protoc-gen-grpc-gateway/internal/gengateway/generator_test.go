@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/descriptor"
+	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/pluginpb"
@@ -203,6 +204,114 @@ func TestGenerateResponseBodyImportsResponseTypePackage(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestGenerateEditionsPathParamPresence(t *testing.T) {
+	// Without features.field_presence = IMPLICIT, an editions scalar field has
+	// explicit presence and protoc-gen-go declares it as a pointer.
+	for _, tc := range []struct {
+		name     string
+		presence descriptorpb.FeatureSet_FieldPresence
+		want     []string
+	}{
+		{
+			name:     "explicit",
+			presence: descriptorpb.FeatureSet_EXPLICIT,
+			want: []string{
+				"protoReq.Name, err = runtime.StringP(val)",
+				"protoReq.Id, err = runtime.Int64P(val)",
+				"protoReq.Color = Color(e).Enum()",
+			},
+		},
+		{
+			name:     "implicit",
+			presence: descriptorpb.FeatureSet_IMPLICIT,
+			want: []string{
+				"protoReq.Name, err = runtime.String(val)",
+				"protoReq.Id, err = runtime.Int64(val)",
+				"protoReq.Color = Color(e)\n",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			field := func(name string, number int32, typ descriptorpb.FieldDescriptorProto_Type) *descriptorpb.FieldDescriptorProto {
+				return &descriptorpb.FieldDescriptorProto{
+					Name:   proto.String(name),
+					Number: proto.Int32(number),
+					Label:  descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+					Type:   typ.Enum(),
+				}
+			}
+			color := field("color", 3, descriptorpb.FieldDescriptorProto_TYPE_ENUM)
+			color.TypeName = proto.String(".example.Color")
+
+			methodOptions := &descriptorpb.MethodOptions{}
+			proto.SetExtension(methodOptions, annotations.E_Http, &annotations.HttpRule{
+				Pattern: &annotations.HttpRule_Get{Get: "/v1/{name}/{id}/{color}"},
+			})
+
+			req := &pluginpb.CodeGeneratorRequest{
+				FileToGenerate: []string{"svc.proto"},
+				ProtoFile: []*descriptorpb.FileDescriptorProto{{
+					Name:    proto.String("svc.proto"),
+					Package: proto.String("example"),
+					Syntax:  proto.String("editions"),
+					Edition: descriptorpb.Edition_EDITION_2023.Enum(),
+					Options: &descriptorpb.FileOptions{
+						GoPackage: proto.String("example.com/svc;svcpb"),
+						Features:  &descriptorpb.FeatureSet{FieldPresence: tc.presence.Enum()},
+					},
+					EnumType: []*descriptorpb.EnumDescriptorProto{{
+						Name: proto.String("Color"),
+						Value: []*descriptorpb.EnumValueDescriptorProto{
+							{Name: proto.String("COLOR_UNSPECIFIED"), Number: proto.Int32(0)},
+						},
+					}},
+					MessageType: []*descriptorpb.DescriptorProto{{
+						Name: proto.String("GetBookRequest"),
+						Field: []*descriptorpb.FieldDescriptorProto{
+							field("name", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING),
+							field("id", 2, descriptorpb.FieldDescriptorProto_TYPE_INT64),
+							color,
+						},
+					}},
+					Service: []*descriptorpb.ServiceDescriptorProto{{
+						Name: proto.String("LibraryService"),
+						Method: []*descriptorpb.MethodDescriptorProto{{
+							Name:       proto.String("GetBook"),
+							InputType:  proto.String(".example.GetBookRequest"),
+							OutputType: proto.String(".example.GetBookRequest"),
+							Options:    methodOptions,
+						}},
+					}},
+				}},
+			}
+
+			reg := descriptor.NewRegistry()
+			if err := reg.Load(req); err != nil {
+				t.Fatalf("registry load failed: %v", err)
+			}
+			file, err := reg.LookupFile("svc.proto")
+			if err != nil {
+				t.Fatalf("lookup svc file: %v", err)
+			}
+
+			g := New(reg, false, "Handler", false, false, false)
+			result, err := g.Generate([]*descriptor.File{crossLinkFixture(file)})
+			if err != nil {
+				t.Fatalf("failed to generate stubs: %v", err)
+			}
+			if len(result) != 1 {
+				t.Fatalf("expected to generate one file, got: %d", len(result))
+			}
+
+			for _, want := range tc.want {
+				if !strings.Contains(result[0].GetContent(), want) {
+					t.Errorf("generated code does not contain %q\n%s", want, result[0].GetContent())
+				}
+			}
+		})
 	}
 }
 
