@@ -1250,6 +1250,36 @@ func TestGenerate_DisableDefaultErrors(t *testing.T) {
 	}
 }
 
+// TestGenerate_StatusField checks that the google.rpc.Status component is the
+// same whether a message of the API uses it or only the default error response
+// does. openapiv3-merge refuses to combine two files whose components differ.
+func TestGenerate_StatusField(t *testing.T) {
+	t.Parallel()
+
+	statusSchema := func(fixture string) any {
+		var doc struct {
+			Components struct {
+				Schemas map[string]any `json:"schemas"`
+			} `json:"components"`
+		}
+		got := runGenerator(t, loadRequest(t, fixture))
+		if err := json.Unmarshal(got, &doc); err != nil {
+			t.Fatalf("unmarshal output: %v", err)
+		}
+		schema, ok := doc.Components.Schemas["google.rpc.Status"]
+		if !ok {
+			t.Fatalf("%s: missing google.rpc.Status component schema", fixture)
+		}
+		return schema
+	}
+
+	want := statusSchema("testdata/simple_echo.prototext")
+	got := statusSchema("testdata/status_field.prototext")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("google.rpc.Status differs between files (-error response only +message field):\n%s", diff)
+	}
+}
+
 // TestGenerate_AllowDeleteBody verifies that with allow_delete_body set, a
 // DELETE binding with a body gets a requestBody. The body fields must not
 // leak into the query parameters.
