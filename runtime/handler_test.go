@@ -1076,8 +1076,9 @@ func TestForwardResponseBinaryMetadata(t *testing.T) {
 	// A hand built metadata.MD, unlike metadata.Pairs, keeps the key's case.
 	md["X-Upper-Bin"] = []string{binary}
 
-	mux := runtime.NewServeMux()
+	mux := runtime.NewServeMux(runtime.WithBinaryMetadataEncoding())
 	renamingMux := runtime.NewServeMux(
+		runtime.WithBinaryMetadataEncoding(),
 		runtime.WithOutgoingHeaderMatcher(func(key string) (string, bool) { return "H-" + key + "-renamed", true }),
 		runtime.WithOutgoingTrailerMatcher(func(key string) (string, bool) { return "T-" + key + "-renamed", true }),
 	)
@@ -1137,6 +1138,19 @@ func TestForwardResponseBinaryMetadata(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestForwardResponseBinaryMetadataNotEncodedByDefault(t *testing.T) {
+	md := metadata.Pairs("x-token-bin", "printable")
+	ctx := runtime.NewServerMetadataContext(t.Context(), runtime.ServerMetadata{HeaderMD: md})
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/foo", nil)
+	rec := httptest.NewRecorder()
+
+	runtime.ForwardResponseMessage(ctx, runtime.NewServeMux(), &runtime.JSONPb{}, rec, req, &pb.SimpleMessage{Id: "foo"})
+
+	if got := rec.Result().Header.Get("Grpc-Metadata-X-Token-Bin"); got != "printable" {
+		t.Errorf("Grpc-Metadata-X-Token-Bin = %q, want %q", got, "printable")
 	}
 }
 

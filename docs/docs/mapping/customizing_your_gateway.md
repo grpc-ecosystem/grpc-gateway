@@ -187,8 +187,13 @@ if appendCustomHeader {
 }
 ```
 
-Values of binary metadata, whose keys end in `-bin`, may hold arbitrary bytes, so
-they are base64 encoded in the HTTP response headers and trailers.
+Values of binary metadata, whose keys end in `-bin`, may hold arbitrary bytes,
+which HTTP headers cannot carry. To base64 encode them in the HTTP response
+headers and trailers, use:
+
+```go
+mux := runtime.NewServeMux(runtime.WithBinaryMetadataEncoding())
+```
 
 ## Mutate response messages or set response headers
 

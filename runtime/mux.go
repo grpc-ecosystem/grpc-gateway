@@ -77,6 +77,7 @@ type ServeMux struct {
 	disableHTTPMethodOverride bool
 	unescapingMode            UnescapingMode
 	writeContentLength        bool
+	encodeBinaryMetadata      bool
 	disableChunkedEncoding    bool
 	strictDeepWildcard        bool
 	// defaultContextTimeout overrides DefaultContextTimeout for requests
@@ -359,6 +360,16 @@ func WithDisableHTTPMethodOverride() ServeMuxOption {
 func WithWriteContentLength() ServeMuxOption {
 	return func(serveMux *ServeMux) {
 		serveMux.writeContentLength = true
+	}
+}
+
+// WithBinaryMetadataEncoding returns a ServeMuxOption to base64 encode the
+// values of binary gRPC metadata, whose keys end in "-bin", in HTTP response
+// headers and trailers. Without it they are written as they are, which HTTP
+// clients may reject when a value holds arbitrary bytes.
+func WithBinaryMetadataEncoding() ServeMuxOption {
+	return func(serveMux *ServeMux) {
+		serveMux.encodeBinaryMetadata = true
 	}
 }
 
