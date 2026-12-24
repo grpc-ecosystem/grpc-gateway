@@ -138,7 +138,10 @@ func listEnumNumbers(reg *descriptor.Registry, enum *descriptor.Enum) interface{
 		if !isVisible(getEnumValueVisibilityOption(value), reg) {
 			continue
 		}
-		numbers = append(numbers, int(value.GetNumber()))
+		// Enum aliases can share a number, but JSON Schema requires unique values.
+		if number := int(value.GetNumber()); !slices.Contains(numbers, number) {
+			numbers = append(numbers, number)
+		}
 	}
 
 	if len(numbers) > 0 {
