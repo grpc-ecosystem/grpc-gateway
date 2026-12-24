@@ -577,8 +577,10 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 	_ = template.Must(handlerTemplate.New("bidi-streaming-request-func").Parse(`
 {{ template "request-func-signature" . }} {
 	var metadata runtime.ServerMetadata
+	ctx, cancel := context.WithCancel(ctx)
 	stream, err := client.{{ .Method.GetName }}(ctx)
 	if err != nil {
+		cancel()
 		grpclog.Errorf("Failed to start streaming: %v", err)
 		return nil, metadata, err
 	}
@@ -602,6 +604,12 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 	go func() {
 		for {
 			if err := handleSend(); err != nil {
+				if !errors.Is(err, io.EOF) {
+					// Closing the send side would tell the server that the
+					// request is complete, so abort the stream instead.
+					cancel()
+					return
+				}
 				break
 			}
 		}
@@ -910,6 +918,14 @@ func Register{{ $svc.GetName }}{{ $.RegisterFuncSuffix }}Client(ctx context.Cont
 		ctx, cancel := context.WithCancel(ctx)
 	{{- end }}
 		defer cancel()
+		{{- if and $m.GetClientStreaming $m.GetServerStreaming }}
+		// HTTP/1.x otherwise closes the request body at the first response
+		// write, cutting off the rest of the request stream. The call can then
+		// end with part of the body unread, so the connection is not reused.
+		if req.ProtoMajor == 1 && http.NewResponseController(w).EnableFullDuplex() == nil {
+			w.Header().Set("Connection", "close")
+		}
+		{{- end }}
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
 		{{- if $b.PathTmpl }}
 		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/{{ with $svc.File.GetPackage }}{{ . }}.{{ end }}{{ $svc.GetName }}/{{ $m.GetName }}", runtime.WithHTTPPathPattern("{{ $b.PathTmpl.Template}}"))

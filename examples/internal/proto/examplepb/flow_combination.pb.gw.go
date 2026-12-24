@@ -121,8 +121,10 @@ func request_FlowCombination_StreamEmptyRpc_0(ctx context.Context, marshaler run
 
 func request_FlowCombination_StreamEmptyStream_0(ctx context.Context, marshaler runtime.Marshaler, client FlowCombinationClient, req *http.Request, pathParams map[string]string) (FlowCombination_StreamEmptyStreamClient, runtime.ServerMetadata, error) {
 	var metadata runtime.ServerMetadata
+	ctx, cancel := context.WithCancel(ctx)
 	stream, err := client.StreamEmptyStream(ctx)
 	if err != nil {
+		cancel()
 		grpclog.Errorf("Failed to start streaming: %v", err)
 		return nil, metadata, err
 	}
@@ -146,6 +148,12 @@ func request_FlowCombination_StreamEmptyStream_0(ctx context.Context, marshaler 
 	go func() {
 		for {
 			if err := handleSend(); err != nil {
+				if !errors.Is(err, io.EOF) {
+					// Closing the send side would tell the server that the
+					// request is complete, so abort the stream instead.
+					cancel()
+					return
+				}
 				break
 			}
 		}
@@ -1701,6 +1709,12 @@ func RegisterFlowCombinationHandlerClient(ctx context.Context, mux *runtime.Serv
 	mux.Handle(http.MethodPost, pattern_FlowCombination_StreamEmptyStream_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
+		// HTTP/1.x otherwise closes the request body at the first response
+		// write, cutting off the rest of the request stream. The call can then
+		// end with part of the body unread, so the connection is not reused.
+		if req.ProtoMajor == 1 && http.NewResponseController(w).EnableFullDuplex() == nil {
+			w.Header().Set("Connection", "close")
+		}
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
 		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/grpc.gateway.examples.internal.proto.examplepb.FlowCombination/StreamEmptyStream", runtime.WithHTTPPathPattern("/stream/empty/stream"))
 		if err != nil {
