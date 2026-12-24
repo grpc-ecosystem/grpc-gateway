@@ -181,6 +181,10 @@ func DefaultHTTPErrorHandler(ctx context.Context, mux *ServeMux, marshaler Marsh
 		}
 		handleForwardResponseServerMetadata(w, mux, md)
 
+		// The matcher may let the backend's content-type (application/grpc)
+		// through. The body is written by marshaler, as in ForwardResponseMessage.
+		w.Header().Set("Content-Type", contentType)
+
 		// RFC 7230 https://tools.ietf.org/html/rfc7230#section-4.1.2
 		// Unless the request includes a TE header field indicating "trailers"
 		// is acceptable, as described in Section 4.3, a server SHOULD NOT

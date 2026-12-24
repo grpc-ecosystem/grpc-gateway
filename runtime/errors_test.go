@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -142,6 +144,26 @@ func quotaExceeded(detailType string) *status.Status {
 		Message: "quota exceeded",
 		Details: []*anypb.Any{{TypeUrl: "type.googleapis.com/" + detailType}},
 	})
+}
+
+func TestDefaultHTTPErrorKeepsMarshalerContentType(t *testing.T) {
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{
+		HeaderMD: metadata.Pairs("content-type", "application/grpc", "x-request-id", "r1"),
+	})
+	mux := runtime.NewServeMux(runtime.WithOutgoingHeaderMatcher(func(key string) (string, bool) {
+		return key, true
+	}))
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+
+	runtime.HTTPError(ctx, mux, &runtime.JSONPb{}, w, req, status.Error(codes.NotFound, "no such resource"))
+
+	if got, want := w.Header().Values("Content-Type"), []string{"application/json"}; !slices.Equal(got, want) {
+		t.Errorf(`w.Header().Values("Content-Type") = %q; want %q`, got, want)
+	}
+	if got, want := w.Header().Get("X-Request-Id"), "r1"; got != want {
+		t.Errorf(`w.Header().Get("X-Request-Id") = %q; want %q`, got, want)
+	}
 }
 
 func TestHTTPStreamError(t *testing.T) {
