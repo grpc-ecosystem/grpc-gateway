@@ -429,6 +429,8 @@ func (r *Registry) linkFieldMessages(gen *protogen.Plugin, filePaths []string) {
 			}
 			if pgField.Message != nil {
 				pair.msg.Fields[i].FieldMessage = msgsByProtogen[pgField.Message]
+			} else if pair.msg.File.GetSyntax() == "editions" && pgField.Oneof == nil {
+				pair.msg.Fields[i].EditionsExplicitPresence = pgField.Desc.HasPresence()
 			}
 		}
 	}

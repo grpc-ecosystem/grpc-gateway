@@ -95,6 +95,19 @@ message Components {
   //
   // See: https://spec.openapis.org/oas/v3.1.0#componentsExamples
   map<string, Example> examples = 6;
+  // Links that responses can reference by name with `Response.links.ref`,
+  // keyed by component name. Names may only use letters, digits, ".", "-"
+  // and "_". An entry can't itself be a reference.
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#componentsLinks
+  map<string, Link> links = 7;
+  // Callbacks that operations can reference by name with
+  // `openapiv3_operation.callbacks.ref`, keyed by component name. Names may
+  // only use letters, digits, ".", "-" and "_". An entry can't itself be a
+  // reference.
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#componentsCallbacks
+  map<string, Callback> callbacks = 8;
 }
 
 // Info mirrors the fields of the OpenAPI 3.1.0 Info object that users most
@@ -237,6 +250,12 @@ message Operation {
   //
   // See: https://spec.openapis.org/oas/v3.1.0#operationRequestBody
   RequestBody request_body = 12;
+  // Requests the API sends to the client out of band in reply to this
+  // operation, such as webhooks, keyed by a callback name of your choosing.
+  // Names may only use letters, digits, ".", "-" and "_".
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#operationCallbacks
+  map<string, Callback> callbacks = 13;
 }
 
 // RequestBody describes the request body of an operation.
@@ -358,6 +377,86 @@ message Response {
   //
   // See: https://spec.openapis.org/oas/v3.1.0#responseHeaders
   map<string, Header> headers = 4;
+  // Operations a client can call next using values from this response,
+  // keyed by a short link name. Names may only use letters, digits, ".",
+  // "-" and "_".
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#responseLinks
+  map<string, Link> links = 5;
+}
+
+// Link describes an operation a client can call next using values from a
+// response. Either set ref, or name the target with `operation_id`, not
+// both.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#link-object
+message Link {
+  // The operationId of the target operation. It must be an operation of
+  // the same document. Required unless `ref` is set.
+  string operation_id = 1;
+  // Values to pass to the target operation's parameters, keyed by parameter
+  // name. A name may be qualified with its location, as in "path.id", when
+  // the same name is used in several locations. Values are runtime
+  // expressions such as "$response.body#/id", or constants, and are written
+  // to the document as given.
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#runtime-expressions
+  map<string, string> parameters = 2;
+  // A runtime expression or constant to use as the target operation's
+  // request body.
+  string request_body = 3;
+  // A description of the link. CommonMark syntax MAY be used for rich text
+  // representation.
+  string description = 4;
+  // Name of an entry in `openapiv3_document.components.links`. The link is
+  // rendered as a `$ref` to that entry. When set, the other fields must be
+  // empty.
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#reference-object
+  string ref = 5;
+}
+
+// Callback describes the requests the API sends to a URL the client gave
+// it, for example a webhook registered in the request body. Either set ref,
+// or list the requests, not both.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#callback-object
+message Callback {
+  // The requests sent for this callback. Two requests can share an
+  // expression as long as their methods differ.
+  repeated CallbackRequest requests = 1;
+  // Name of an entry in `openapiv3_document.components.callbacks`. The
+  // callback is rendered as a `$ref` to that entry. When set, requests must
+  // be empty.
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#reference-object
+  string ref = 2;
+}
+
+// CallbackRequest describes one request of a callback, rendered as an
+// operation of the callback's path item.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#path-item-object
+message CallbackRequest {
+  // A runtime expression for the URL the request is sent to, for example
+  // "{$request.body#/callbackUrl}". Required.
+  //
+  // See: https://spec.openapis.org/oas/v3.1.0#runtime-expressions
+  string expression = 1;
+  // The HTTP method of the request, for example "POST". Required. Case
+  // doesn't matter.
+  string method = 2;
+  // A short summary of what the request does.
+  string summary = 3;
+  // A verbose explanation of the request. CommonMark syntax MAY be used for
+  // rich text representation.
+  string description = 4;
+  // The body the API sends. Set messages, or ref to a component request
+  // body.
+  RequestBody request_body = 5;
+  // The responses the API expects from the client, keyed by HTTP status
+  // code ("200"), status code range ("2XX") or "default".
+  map<string, Response> responses = 6;
 }
 
 // Header describes a single response header. It's a Parameter without

@@ -166,6 +166,9 @@ func getEnumDefaultNumber(reg *descriptor.Registry, enum *descriptor.Enum) inter
 	if !reg.GetOmitEnumDefaultValue() {
 		for _, value := range enum.GetValue() {
 			if value.GetNumber() == 0 {
+				if !isVisible(getEnumValueVisibilityOption(value), reg) {
+					return nil
+				}
 				return int(value.GetNumber())
 			}
 		}
@@ -190,7 +193,7 @@ func messageToQueryParameters(message *descriptor.Message, reg *descriptor.Regis
 		if !isVisible(getFieldVisibilityOption(field), reg) {
 			continue
 		}
-		if reg.GetAllowPatchFeature() && field.GetTypeName() == ".google.protobuf.FieldMask" && field.GetName() == "update_mask" && httpMethod == "PATCH" && len(body.FieldPath) != 0 {
+		if reg.GetAllowPatchFeature() && field.GetTypeName() == ".google.protobuf.FieldMask" && field.GetName() == "update_mask" && httpMethod == "PATCH" && body != nil && len(body.FieldPath) != 0 {
 			continue
 		}
 
@@ -311,9 +314,13 @@ func (c *cycleChecker) Branch() *cycleChecker {
 // If a cycle is discovered, an error is returned, as cyclical data structures are dangerous
 // in query parameters.
 func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, prefix string, reg *descriptor.Registry, pathParams []descriptor.Parameter, body *descriptor.Body, cycle *cycleChecker) (params []openapiParameterObject, err error) {
-	// make sure the parameter is not already listed as a path parameter
+	// make sure the parameter is not already listed as a path parameter.
+	// pathParams are relative to message, so only a single-component path
+	// names field itself. Matching on Target alone would also drop the same
+	// field reached through another path, e.g. "b.id" for a path parameter
+	// "a.id" when a and b share a message type.
 	for _, pathParam := range pathParams {
-		if pathParam.Target == field {
+		if pathParam.Target == field && len(pathParam.FieldPath) <= 1 {
 			return nil, nil
 		}
 	}
@@ -401,7 +408,7 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 			}
 		}
 		// verify if the field is required in message options
-		if messageSchema, err := extractSchemaOptionFromMessageDescriptor(message.DescriptorProto); err == nil {
+		if messageSchema, err := getMessageOpenAPIOption(reg, message); err == nil {
 			for _, fieldName := range messageSchema.GetJsonSchema().GetRequired() {
 				// Required fields can be field names or json_name values
 				if fieldName == field.GetJsonName() || fieldName == field.GetName() {
@@ -495,13 +502,20 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 	// prevent clobbering adjacent records while recursing.
 	touchedOut := cycle.Branch()
 
+	// Only the path parameters below field apply to its nested fields.
+	nestedPathParams := subPathParams(field.GetName(), pathParams)
 	for _, nestedField := range msg.Fields {
 		if !isVisible(getFieldVisibilityOption(nestedField), reg) {
 			continue
 		}
+		// As at the top level, skip the other members of a oneof group of which
+		// a path parameter sets one.
+		if isPathSameOneOf(nestedPathParams, nestedField) {
+			continue
+		}
 
 		fieldName := reg.FieldName(field)
-		p, err := nestedQueryParams(msg, nestedField, prefix+fieldName+".", reg, pathParams, body, touchedOut)
+		p, err := nestedQueryParams(msg, nestedField, prefix+fieldName+".", reg, nestedPathParams, body, touchedOut)
 		if err != nil {
 			return nil, err
 		}
@@ -1450,11 +1464,18 @@ func partsToRegexpMap(parts []string) map[string]string {
 		}
 		if submatch := canRegexp.FindStringSubmatch(part); len(submatch) > 2 {
 			if strings.HasPrefix(submatch[2], "=") { // this part matches the standard and should be made into a regular expression
-				// assume the string's characters other than "**" and "*" are literals (not necessarily a good assumption 100% of the times, but it will support most use cases)
-				regex := submatch[2][1:]
-				regex = strings.ReplaceAll(regex, "**", ".+")   // ** implies any character including "/"
-				regex = strings.ReplaceAll(regex, "*", "[^/]+") // * implies any character except "/"
-				regExps[submatch[1]] = regex
+				segments := strings.Split(submatch[2][1:], "/")
+				for i, segment := range segments {
+					switch segment {
+					case "**": // ** implies any character including "/"
+						segments[i] = ".+"
+					case "*": // * implies any character except "/"
+						segments[i] = "[^/]+"
+					default: // literal segments may contain regexp metacharacters such as "." or "("
+						segments[i] = regexp.QuoteMeta(segment)
+					}
+				}
+				regExps[submatch[1]] = strings.Join(segments, "/")
 			}
 		}
 	}
@@ -1540,11 +1561,12 @@ func findServiceIndex(svc *descriptor.Service) int {
 // Parameters:
 //   - pathParts:	the URI parts parsed from the path template with `templateToParts` function
 //   - pathParams: the path parameters of the service binding
+//   - fields, msgs: the request message fields and messages that were passed to `templateToParts`
 //
 // Returns:
 //
 //	The modified pathParts and pathParams slice.
-func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, reg *descriptor.Registry) ([]string, []descriptor.Parameter) {
+func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, reg *descriptor.Registry, fields []*descriptor.Field, msgs []*descriptor.Message) ([]string, []descriptor.Parameter) {
 	expandedPathParts := []string{}
 	modifiedPathParams := pathParams
 	for _, pathPart := range pathParts {
@@ -1568,8 +1590,9 @@ func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, r
 			if !reg.GetUseJSONNamesForFields() {
 				return p.FieldPath.String() == paramName
 			}
-			fieldPath := casing.JSONCamelCase(p.FieldPath.String())
-			return fieldPath == paramName
+			// Name the parameter the way templateToParts did, which honours
+			// a custom json_name.
+			return lowerCamelCase(p.FieldPath.String(), fields, msgs) == paramName
 		})
 		if pathParamIndex == -1 {
 			panic(fmt.Sprintf("Path parameter %q not found in path parameters", paramName))
@@ -1638,7 +1661,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 				parts := templateToParts(b.PathTmpl.Template, reg, meth.RequestType.Fields, msgs)
 				pathParams := b.PathParams
 				if reg.GetExpandSlashedPathPatterns() {
-					parts, pathParams = expandPathPatterns(parts, pathParams, reg)
+					parts, pathParams = expandPathPatterns(parts, pathParams, reg, meth.RequestType.Fields, msgs)
 				}
 				// extract any constraints specified in the path placeholders into ECMA regular expressions
 				pathParamRegexpMap := partsToRegexpMap(parts)
@@ -1972,7 +1995,13 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					// schema.Properties{} renders it as
 					// well, without a definition
 					wknSchemaCore, isWkn := wktSchemas[meth.ResponseType.FQMN()]
-					if !isWkn {
+					if meth.ResponseType.FQMN() == ".google.api.HttpBody" {
+						// The runtime writes the data of an HttpBody as the raw
+						// response body, not as a JSON object.
+						responseSchema.Type = "string"
+						responseSchema.Format = "binary"
+						responseSchema.Title = "Free form byte stream"
+					} else if !isWkn {
 						if err := responseSchema.setRefFromFQN(meth.ResponseType.FQMN(), reg); err != nil {
 							return err
 						}
@@ -1996,19 +2025,19 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 				}
 				if meth.GetServerStreaming() {
 					desc += "(streaming responses)"
-					responseSchema.Type = "object"
 					swgRef, _ := fullyQualifiedNameToOpenAPIName(meth.ResponseType.FQMN(), reg)
-					responseSchema.Title = "Stream result of " + swgRef
 
 					props := openapiSchemaObjectProperties{
 						keyVal{
-							Key: "result",
-							Value: openapiSchemaObject{
-								schemaCore: schemaCore{
-									Ref: responseSchema.Ref,
-								},
-							},
+							Key:   "result",
+							Value: responseSchema,
 						},
+					}
+					responseSchema = openapiSchemaObject{
+						schemaCore: schemaCore{
+							Type: "object",
+						},
+						Title: "Stream result of " + swgRef,
 					}
 					if !reg.GetDisableDefaultErrors() {
 						statusDef, hasStatus := fullyQualifiedNameToOpenAPIName(".google.rpc.Status", reg)
@@ -2035,7 +2064,6 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					}
 
 					responseSchema.Properties = &props
-					responseSchema.Ref = ""
 				}
 
 				operationObject := &openapiOperationObject{
@@ -2129,6 +2157,12 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					}
 					if opts.OperationId != "" {
 						operationObject.OperationID = opts.OperationId
+						if bIdx != 0 {
+							// The annotation applies to every binding of the method, so
+							// suffix additional bindings like the default ID to keep
+							// the OperationID unique.
+							operationObject.OperationID += strconv.Itoa(bIdx + 1)
+						}
 					}
 					if opts.Security != nil {
 						newSecurity := []openapiSecurityRequirementObject{}
@@ -2838,6 +2872,12 @@ func validateDefaultValueTypeAndFormat(headerType string, defaultValue string, f
 			return err
 		}
 	case "integer":
+		// The default is written to the document verbatim, so it has to be a
+		// JSON number. strconv.ParseInt with base 0 also accepts Go literals
+		// such as "0x10", "010", "+5" and "1_000", which are not.
+		if !isJSONNumberLiteral(defaultValue) {
+			return fmt.Errorf("the provided default value %q does not match provided type %q", defaultValue, headerType)
+		}
 		switch format {
 		case "int32":
 			if _, err := strconv.ParseInt(defaultValue, 0, 32); err != nil {
@@ -2872,6 +2912,17 @@ func isQuotedString(s string) bool {
 	return len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"'
 }
 
+// isJSONNumberLiteral reports whether s is a JSON number. The value of a
+// header default is copied into the document as is, so anything else would
+// make the generated document invalid JSON.
+func isJSONNumberLiteral(s string) bool {
+	if s == "" || (s[0] != '-' && (s[0] < '0' || s[0] > '9')) {
+		return false
+	}
+	// A valid JSON value starting with '-' or a digit can only be a number.
+	return json.Valid([]byte(s))
+}
+
 func isJSONNumber(s string, t string) error {
 	val, err := strconv.ParseFloat(s, 64)
 	if err != nil {
@@ -2881,6 +2932,11 @@ func isJSONNumber(s string, t string) error {
 	// See: https://tools.ietf.org/html/rfc4627#section-2.4
 	if math.IsInf(val, 0) || math.IsNaN(val) {
 		return fmt.Errorf("the provided number %q is not a valid JSON number", s)
+	}
+	// strconv.ParseFloat also accepts forms that are not JSON numbers, such
+	// as "+1", ".5", "1." and "0x1p4".
+	if !isJSONNumberLiteral(s) {
+		return fmt.Errorf("the provided default value %q does not match provider type %q", s, t)
 	}
 
 	return nil

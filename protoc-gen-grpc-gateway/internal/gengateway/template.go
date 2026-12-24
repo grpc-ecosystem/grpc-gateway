@@ -484,10 +484,22 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", {{ $param | printf "%q"}})
 	}
 {{- if $param.IsNestedProto3 }}
+{{- if $param.IsRepeated }}
+	{
+		vals, _ := runtime.StringSlice(val, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }})
+		for _, v := range vals {
+			err = runtime.PopulateFieldFromPath(&protoReq, {{ $param | printf "%q" }}, v)
+			if err != nil {
+				return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", {{ $param | printf "%q" }}, err)
+			}
+		}
+	}
+{{- else }}
 	err = runtime.PopulateFieldFromPath(&protoReq, {{ $param | printf "%q" }}, val)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", {{ $param | printf "%q" }}, err)
 	}
+{{- end }}
 {{- else if $enum }}
 	e{{ if $param.IsRepeated }}s{{ end }}, err = {{ $param.ConvertFuncExpr }}(val{{ if $param.IsRepeated }}, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }}{{ end }}, {{ $enum.GoType $param.Method.Service.File.GoPkg.Path | camelIdentifier }}_value)
 	if err != nil {
@@ -501,7 +513,7 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 	{{- end}}
 	{{- end }}
 	{{- if $UseOpaqueAPI }}
-	converted{{ $param.FieldPath.String | camelIdentifier }}, err := {{ $param.ConvertFuncExpr }}(val{{ if $param.IsRepeated }}, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }}{{ end }})
+	converted{{ $param.FieldPath.String | camelIdentifier }}, err := {{ $param.OpaqueConvertFuncExpr }}(val{{ if $param.IsRepeated }}, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }}{{ end }})
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", {{ $param | printf "%q"}}, err)
 	}
@@ -713,10 +725,22 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", {{ $param | printf "%q" }})
 	}
 {{- if $param.IsNestedProto3 }}
+{{- if $param.IsRepeated }}
+	{
+		vals, _ := runtime.StringSlice(val, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }})
+		for _, v := range vals {
+			err = runtime.PopulateFieldFromPath(&protoReq, {{ $param | printf "%q" }}, v)
+			if err != nil {
+				return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", {{ $param | printf "%q" }}, err)
+			}
+		}
+	}
+{{- else }}
 	err = runtime.PopulateFieldFromPath(&protoReq, {{ $param | printf "%q"}}, val)
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", {{ $param | printf "%q"}}, err)
 	}
+{{- end }}
 {{- else if $enum}}
 	e{{ if $param.IsRepeated }}s{{ end }}, err = {{ $param.ConvertFuncExpr }}(val{{ if $param.IsRepeated }}, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }}{{ end }}, {{ $enum.GoType  $param.Method.Service.File.GoPkg.Path | camelIdentifier }}_value)
 	if err != nil {
@@ -730,7 +754,7 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 	{{- end}}
 	{{- end }}
 	{{- if $UseOpaqueAPI }}
-	converted{{ $param.FieldPath.String | camelIdentifier }}, err := {{ $param.ConvertFuncExpr }}(val{{ if $param.IsRepeated }}, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }}{{ end }})
+	converted{{ $param.FieldPath.String | camelIdentifier }}, err := {{ $param.OpaqueConvertFuncExpr }}(val{{ if $param.IsRepeated }}, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }}{{ end }})
 	if err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", {{ $param | printf "%q"}}, err)
 	}

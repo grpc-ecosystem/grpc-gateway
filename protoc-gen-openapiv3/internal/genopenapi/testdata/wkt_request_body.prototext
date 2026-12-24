@@ -1,0 +1,148 @@
+file_to_generate: "event/v1/event.proto"
+proto_file: {
+  name: "google/protobuf/struct.proto"
+  package: "google.protobuf"
+  message_type: {
+    name: "Struct"
+    field: {
+      name: "fields"
+      number: 1
+      label: LABEL_REPEATED
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.Struct.FieldsEntry"
+      json_name: "fields"
+    }
+    nested_type: {
+      name: "FieldsEntry"
+      field: {
+        name: "key"
+        number: 1
+        label: LABEL_OPTIONAL
+        type: TYPE_STRING
+        json_name: "key"
+      }
+      field: {
+        name: "value"
+        number: 2
+        label: LABEL_OPTIONAL
+        type: TYPE_MESSAGE
+        type_name: ".google.protobuf.Value"
+        json_name: "value"
+      }
+      options: {
+        map_entry: true
+      }
+    }
+  }
+  message_type: {
+    name: "Value"
+    field: {
+      name: "string_value"
+      number: 3
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      oneof_index: 0
+      json_name: "stringValue"
+    }
+    oneof_decl: {
+      name: "kind"
+    }
+  }
+  options: {
+    go_package: "google.golang.org/protobuf/types/known/structpb"
+  }
+  syntax: "proto3"
+}
+proto_file: {
+  name: "google/protobuf/timestamp.proto"
+  package: "google.protobuf"
+  message_type: {
+    name: "Timestamp"
+    field: {
+      name: "seconds"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_INT64
+      json_name: "seconds"
+    }
+    field: {
+      name: "nanos"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_INT32
+      json_name: "nanos"
+    }
+  }
+  options: {
+    go_package: "google.golang.org/protobuf/types/known/timestamppb"
+  }
+  syntax: "proto3"
+}
+proto_file: {
+  name: "google/protobuf/wrappers.proto"
+  package: "google.protobuf"
+  message_type: {
+    name: "StringValue"
+    field: {
+      name: "value"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "value"
+    }
+  }
+  options: {
+    go_package: "google.golang.org/protobuf/types/known/wrapperspb"
+  }
+  syntax: "proto3"
+}
+proto_file: {
+  name: "event/v1/event.proto"
+  package: "event.v1"
+  dependency: "google/protobuf/struct.proto"
+  dependency: "google/protobuf/timestamp.proto"
+  dependency: "google/protobuf/wrappers.proto"
+  message_type: {
+    name: "Ack"
+  }
+  service: {
+    name: "EventService"
+    method: {
+      name: "Receive"
+      input_type: ".google.protobuf.Struct"
+      output_type: ".event.v1.Ack"
+      options: {
+        [google.api.http]: {
+          post: "/v1/events"
+          body: "*"
+        }
+      }
+    }
+    method: {
+      name: "SetTime"
+      input_type: ".google.protobuf.Timestamp"
+      output_type: ".event.v1.Ack"
+      options: {
+        [google.api.http]: {
+          post: "/v1/time"
+          body: "*"
+        }
+      }
+    }
+    method: {
+      name: "SetName"
+      input_type: ".google.protobuf.StringValue"
+      output_type: ".event.v1.Ack"
+      options: {
+        [google.api.http]: {
+          post: "/v1/name"
+          body: "*"
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "example.com/event/v1;eventv1"
+  }
+  syntax: "proto3"
+}

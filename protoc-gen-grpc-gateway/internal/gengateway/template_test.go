@@ -617,34 +617,65 @@ func TestApplyTemplateOpaquePathParams(t *testing.T) {
 	oneofField := proto.Clone(baseField).(*descriptorpb.FieldDescriptorProto)
 	oneofField.OneofIndex = proto.Int32(0)
 
+	proto3OptionalField := proto.Clone(baseField).(*descriptorpb.FieldDescriptorProto)
+	proto3OptionalField.OneofIndex = proto.Int32(0)
+	proto3OptionalField.Proto3Optional = proto.Bool(true)
+
+	proto2IntField := proto.Clone(baseField).(*descriptorpb.FieldDescriptorProto)
+	proto2IntField.Type = descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum()
+
 	tcs := map[string]struct {
+		syntax     string
 		field      *descriptorpb.FieldDescriptorProto
 		enumDesc   *descriptorpb.EnumDescriptorProto
 		httpMethod string
-		expect     string
+		expect     []string
 		notExpect  string
 	}{
 		"oneof scalar GET": {
 			field:      oneofField,
 			httpMethod: "GET",
-			expect:     "protoReq.SetKind(convertedKind)",
+			expect:     []string{"protoReq.SetKind(convertedKind)"},
 			notExpect:  "protoReq.Kind",
 		},
 		"scalar GET": {
 			field:      baseField,
 			httpMethod: "GET",
-			expect:     "protoReq.SetKind(convertedKind)",
+			expect:     []string{"protoReq.SetKind(convertedKind)"},
+		},
+		"proto3 optional scalar GET": {
+			field:      proto3OptionalField,
+			httpMethod: "GET",
+			expect: []string{
+				"convertedKind, err := runtime.String(val)",
+				"protoReq.SetKind(convertedKind)",
+			},
+			notExpect: "runtime.StringP",
+		},
+		"proto2 scalar GET": {
+			syntax:     "proto2",
+			field:      proto2IntField,
+			httpMethod: "GET",
+			expect: []string{
+				"convertedKind, err := runtime.Int32(val)",
+				"protoReq.SetKind(convertedKind)",
+			},
+			notExpect: "runtime.Int32P",
 		},
 		"enum PATCH": {
 			field:      enumField,
 			enumDesc:   enumDesc,
 			httpMethod: "PATCH",
-			expect:     "protoReq.SetKind(Color(e))",
+			expect:     []string{"protoReq.SetKind(Color(e))"},
 		},
 	}
 
 	for name, tc := range tcs {
 		t.Run(name, func(t *testing.T) {
+			syntax := tc.syntax
+			if syntax == "" {
+				syntax = "proto3"
+			}
 			msgdesc := &descriptorpb.DescriptorProto{
 				Name: proto.String("ExampleMessage"),
 				Field: []*descriptorpb.FieldDescriptorProto{
@@ -661,7 +692,7 @@ func TestApplyTemplateOpaquePathParams(t *testing.T) {
 			fileDesc := &descriptorpb.FileDescriptorProto{
 				Name:        proto.String("example.proto"),
 				Package:     proto.String("example"),
-				Syntax:      proto.String("proto3"),
+				Syntax:      proto.String(syntax),
 				MessageType: []*descriptorpb.DescriptorProto{msgdesc},
 				Options: &descriptorpb.FileOptions{
 					GoPackage: proto.String("example.com/path/to/example/example.pb;example_pb"),
@@ -750,8 +781,10 @@ func TestApplyTemplateOpaquePathParams(t *testing.T) {
 				t.Fatalf("applyTemplate failed: %v", err)
 			}
 
-			if !strings.Contains(got, tc.expect) {
-				t.Fatalf("generated code missing %q: %s", tc.expect, got)
+			for _, want := range tc.expect {
+				if n := strings.Count(got, want); n != 2 {
+					t.Fatalf("generated code contains %q %d times (want 2, for client and local handlers): %s", want, n, got)
+				}
 			}
 			if tc.notExpect != "" && strings.Contains(got, tc.notExpect) {
 				t.Fatalf("generated code unexpectedly contains %q: %s", tc.notExpect, got)
@@ -1688,5 +1721,126 @@ func TestDuplicatePathsInDifferentService(t *testing.T) {
 	if err != nil {
 		t.Errorf("applyTemplate(%#v) failed; want success - %s", file, err)
 		return
+	}
+}
+
+func TestApplyTemplateNestedRepeatedPathParam(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		separator string
+		sep       string
+	}{
+		{name: "csv", separator: "csv", sep: `","`},
+		{name: "pipes", separator: "pipes", sep: `"|"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			innerdesc := &descriptorpb.DescriptorProto{
+				Name: proto.String("Inner"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{
+						Name:   proto.String("ids"),
+						Label:  descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(),
+						Type:   descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum(),
+						Number: proto.Int32(1),
+					},
+				},
+			}
+			outerdesc := &descriptorpb.DescriptorProto{
+				Name: proto.String("Outer"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{
+						Name:     proto.String("inner"),
+						Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+						Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+						TypeName: proto.String(".example.Inner"),
+						Number:   proto.Int32(1),
+					},
+				},
+			}
+			meth := &descriptorpb.MethodDescriptorProto{
+				Name:       proto.String("Get"),
+				InputType:  proto.String(".example.Outer"),
+				OutputType: proto.String(".example.Outer"),
+			}
+			svc := &descriptorpb.ServiceDescriptorProto{
+				Name:   proto.String("ExampleService"),
+				Method: []*descriptorpb.MethodDescriptorProto{meth},
+			}
+			fileDesc := &descriptorpb.FileDescriptorProto{
+				Name:        proto.String("example.proto"),
+				Package:     proto.String("example"),
+				Syntax:      proto.String("proto3"),
+				MessageType: []*descriptorpb.DescriptorProto{innerdesc, outerdesc},
+				Service:     []*descriptorpb.ServiceDescriptorProto{svc},
+				Options: &descriptorpb.FileOptions{
+					GoPackage: proto.String("example.com/path/to/example/example.pb;example_pb"),
+				},
+			}
+
+			inner := &descriptor.Message{DescriptorProto: innerdesc}
+			idsField := &descriptor.Field{Message: inner, FieldDescriptorProto: innerdesc.Field[0]}
+			inner.Fields = []*descriptor.Field{idsField}
+			outer := &descriptor.Message{DescriptorProto: outerdesc}
+			innerField := &descriptor.Field{Message: outer, FieldDescriptorProto: outerdesc.Field[0]}
+			outer.Fields = []*descriptor.Field{innerField}
+
+			file := descriptor.File{
+				FileDescriptorProto: fileDesc,
+				GoPkg: descriptor.GoPackage{
+					Path: "example.com/path/to/example/example.pb",
+					Name: "example_pb",
+				},
+				Messages: []*descriptor.Message{inner, outer},
+				Services: []*descriptor.Service{
+					{
+						ServiceDescriptorProto: svc,
+						Methods: []*descriptor.Method{
+							{
+								MethodDescriptorProto: meth,
+								RequestType:           outer,
+								ResponseType:          outer,
+								Bindings: []*descriptor.Binding{
+									{
+										HTTPMethod: "GET",
+										PathTmpl:   compilePath(t, "/v1/{inner.ids}"),
+										PathParams: []descriptor.Parameter{
+											{
+												FieldPath: descriptor.FieldPath([]descriptor.FieldPathComponent{
+													{Name: "inner", Target: innerField},
+													{Name: "ids", Target: idsField},
+												}),
+												Target: idsField,
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			}
+
+			reg := descriptor.NewRegistry()
+			if err := reg.SetRepeatedPathParamSeparator(tc.separator); err != nil {
+				t.Fatalf("reg.SetRepeatedPathParamSeparator(%q) failed with %v; want success", tc.separator, err)
+			}
+			got, err := applyTemplate(param{File: crossLinkFixture(&file), RegisterFuncSuffix: "Handler"}, reg)
+			if err != nil {
+				t.Fatalf("applyTemplate(...) failed with %v; want success", err)
+			}
+			if _, err := format.Source([]byte(got)); err != nil {
+				t.Fatalf("format.Source(applyTemplate(...)) failed with %v; want success\n%s", err, got)
+			}
+
+			// The value of a repeated path parameter is a list joined by the
+			// separator, and must be split the same way as for a top-level one.
+			want := "runtime.StringSlice(val, " + tc.sep + ")"
+			if n := strings.Count(got, want); n != 2 {
+				t.Errorf("applyTemplate(...) contains %q %d times; want 2 (remote and local handler)\n%s", want, n, got)
+			}
+			if strings.Contains(got, `runtime.PopulateFieldFromPath(&protoReq, "inner.ids", val)`) {
+				t.Errorf("applyTemplate(...) populates %q with the whole unsplit value\n%s", "inner.ids", got)
+			}
+		})
 	}
 }

@@ -1,0 +1,111 @@
+file_to_generate: "thing/v1/thing.proto"
+proto_file: {
+  name: "thing/v1/thing.proto"
+  package: "thing.v1"
+  message_type: {
+    name: "Thing"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+    field: {
+      name: "name"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "name"
+    }
+  }
+  message_type: {
+    name: "GetThingRequest"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+  }
+  message_type: {
+    name: "UpdateThingRequest"
+    field: {
+      name: "thing"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".thing.v1.Thing"
+      json_name: "thing"
+    }
+  }
+  message_type: {
+    name: "DeleteThingRequest"
+    field: {
+      name: "thing_id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "thingId"
+    }
+  }
+  message_type: {
+    name: "LookupThingRequest"
+    field: {
+      name: "key"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "key"
+    }
+  }
+  service: {
+    name: "ThingService"
+    method: {
+      name: "GetThing"
+      input_type: ".thing.v1.GetThingRequest"
+      output_type: ".thing.v1.Thing"
+      options: {
+        [google.api.http]: {
+          get: "/v1/things/{id}"
+        }
+      }
+    }
+    method: {
+      name: "UpdateThing"
+      input_type: ".thing.v1.UpdateThingRequest"
+      output_type: ".thing.v1.Thing"
+      options: {
+        [google.api.http]: {
+          patch: "/v1/things/{thing.id}"
+          body: "thing"
+        }
+      }
+    }
+    method: {
+      name: "DeleteThing"
+      input_type: ".thing.v1.DeleteThingRequest"
+      output_type: ".thing.v1.Thing"
+      options: {
+        [google.api.http]: {
+          delete: "/v1/things/{thing_id}"
+        }
+      }
+    }
+    method: {
+      name: "LookupThing"
+      input_type: ".thing.v1.LookupThingRequest"
+      output_type: ".thing.v1.Thing"
+      options: {
+        [google.api.http]: {
+          get: "/v1/things/{key}"
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "github.com/example/thing/v1;thingv1"
+  }
+  syntax: "proto3"
+}

@@ -1,0 +1,113 @@
+file_to_generate: "cb/v1/cb.proto"
+proto_file: {
+  name: "cb/v1/cb.proto"
+  package: "cb.v1"
+  message_type: {
+    name: "SubscribeRequest"
+    field: {
+      name: "callback_url"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "callbackUrl"
+    }
+  }
+  message_type: {
+    name: "Subscription"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+  }
+  message_type: {
+    name: "Event"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+  }
+  service: {
+    name: "EventService"
+    method: {
+      name: "Subscribe"
+      input_type: ".cb.v1.SubscribeRequest"
+      output_type: ".cb.v1.Subscription"
+      options: {
+        [google.api.http]: {
+          post: "/v1/subscriptions"
+          body: "*"
+        }
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation]: {
+          callbacks: {
+            key: "onEvent"
+            value: {
+              requests: {
+                expression: "{$request.body#/callbackUrl}"
+                method: "post"
+                summary: "Delivers an event."
+                request_body: {
+                  messages: "cb.v1.Event"
+                }
+                responses: {
+                  key: "204"
+                  value: {
+                    description: "The event was received."
+                  }
+                }
+              }
+              requests: {
+                expression: "{$request.body#/callbackUrl}"
+                method: "HEAD"
+                description: "Checks that the URL is reachable."
+              }
+            }
+          }
+          callbacks: {
+            key: "onCancel"
+            value: {
+              ref: "Cancelled"
+            }
+          }
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "github.com/example/cb/v1;cbv1"
+    [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_document]: {
+      components: {
+        request_bodies: {
+          key: "EventBody"
+          value: {
+            messages: "cb.v1.Event"
+          }
+        }
+        callbacks: {
+          key: "Cancelled"
+          value: {
+            requests: {
+              expression: "{$request.body#/callbackUrl}/cancelled"
+              method: "POST"
+              request_body: {
+                ref: "EventBody"
+              }
+              responses: {
+                key: "2XX"
+                value: {
+                  description: "The notice was received."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  syntax: "proto3"
+}

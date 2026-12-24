@@ -81,11 +81,6 @@ type EchoServiceEcho5Params struct {
 	// NoNote.
 	NoNote string
 
-	// NoProgress.
-	//
-	// Format: int64
-	NoProgress *string
-
 	// Num.
 	//
 	// Format: int64
@@ -93,6 +88,9 @@ type EchoServiceEcho5Params struct {
 
 	// ResourceID.
 	ResourceID *string
+
+	// StatusNote.
+	StatusNote *string
 
 	// StatusProgress.
 	//
@@ -218,17 +216,6 @@ func (o *EchoServiceEcho5Params) SetNoNote(noNote string) {
 	o.NoNote = noNote
 }
 
-// WithNoProgress adds the noProgress to the echo service echo5 params
-func (o *EchoServiceEcho5Params) WithNoProgress(noProgress *string) *EchoServiceEcho5Params {
-	o.SetNoProgress(noProgress)
-	return o
-}
-
-// SetNoProgress adds the noProgress to the echo service echo5 params
-func (o *EchoServiceEcho5Params) SetNoProgress(noProgress *string) {
-	o.NoProgress = noProgress
-}
-
 // WithNum adds the num to the echo service echo5 params
 func (o *EchoServiceEcho5Params) WithNum(num *string) *EchoServiceEcho5Params {
 	o.SetNum(num)
@@ -249,6 +236,17 @@ func (o *EchoServiceEcho5Params) WithResourceID(resourceID *string) *EchoService
 // SetResourceID adds the resourceId to the echo service echo5 params
 func (o *EchoServiceEcho5Params) SetResourceID(resourceID *string) {
 	o.ResourceID = resourceID
+}
+
+// WithStatusNote adds the statusNote to the echo service echo5 params
+func (o *EchoServiceEcho5Params) WithStatusNote(statusNote *string) *EchoServiceEcho5Params {
+	o.SetStatusNote(statusNote)
+	return o
+}
+
+// SetStatusNote adds the statusNote to the echo service echo5 params
+func (o *EchoServiceEcho5Params) SetStatusNote(statusNote *string) {
+	o.StatusNote = statusNote
 }
 
 // WithStatusProgress adds the statusProgress to the echo service echo5 params
@@ -360,23 +358,6 @@ func (o *EchoServiceEcho5Params) WriteToRequest(r runtime.ClientRequest, reg str
 		return err
 	}
 
-	if o.NoProgress != nil {
-
-		// query param no.progress
-		var qrNoProgress string
-
-		if o.NoProgress != nil {
-			qrNoProgress = *o.NoProgress
-		}
-		qNoProgress := qrNoProgress
-		if qNoProgress != "" {
-
-			if err := r.SetQueryParam("no.progress", qNoProgress); err != nil {
-				return err
-			}
-		}
-	}
-
 	if o.Num != nil {
 
 		// query param num
@@ -406,6 +387,23 @@ func (o *EchoServiceEcho5Params) WriteToRequest(r runtime.ClientRequest, reg str
 		if qResourceID != "" {
 
 			if err := r.SetQueryParam("resourceId", qResourceID); err != nil {
+				return err
+			}
+		}
+	}
+
+	if o.StatusNote != nil {
+
+		// query param status.note
+		var qrStatusNote string
+
+		if o.StatusNote != nil {
+			qrStatusNote = *o.StatusNote
+		}
+		qStatusNote := qrStatusNote
+		if qStatusNote != "" {
+
+			if err := r.SetQueryParam("status.note", qStatusNote); err != nil {
 				return err
 			}
 		}

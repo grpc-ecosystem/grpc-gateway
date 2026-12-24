@@ -1488,6 +1488,33 @@ func TestServeMux_MultiSegmentVariableKeepsEscapedSeparator(t *testing.T) {
 	}
 }
 
+// When no handler for the request's method matches, ServeHTTP tries the
+// patterns of the other methods. Rejecting those must not allocate per route.
+func TestServeMux_RoutingMissAllocs(t *testing.T) {
+	const routes = 100
+	mux := runtime.NewServeMux()
+	for i := 0; i < routes; i++ {
+		if err := mux.HandlePath(http.MethodPost, fmt.Sprintf("/v1/svc%d/{id}", i), func(http.ResponseWriter, *http.Request, map[string]string) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The pattern registered first is tried last.
+	req := httptest.NewRequest(http.MethodGet, "/v1/svc0/abc", nil)
+
+	var code int
+	allocs := testing.AllocsPerRun(100, func() {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		code = w.Code
+	})
+	if code != http.StatusNotImplemented {
+		t.Errorf("status = %d; want %d", code, http.StatusNotImplemented)
+	}
+	if allocs >= routes {
+		t.Errorf("GET on a mux with %d POST routes: %v allocations; want fewer than one per route", routes, allocs)
+	}
+}
+
 // BenchmarkMuxServeHTTP routes a request whose path splits into many
 // components against a mux with many registered patterns, none of which match.
 // The routing cost has to stay proportional to the path, not to the path

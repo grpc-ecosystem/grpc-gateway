@@ -153,6 +153,17 @@ type ABitOfEverythingServiceCheckNestedEnumGetQueryParamsParams struct {
 	*/
 	NestedAnnotationName *string
 
+	/* NestedAnnotationOk.
+
+	    DeepEnum description.
+
+	- FALSE: FALSE is false.
+	- TRUE: TRUE is true.
+
+	    Default: "FALSE"
+	*/
+	NestedAnnotationOk *string
+
 	// NestedPathEnumValue.
 	//
 	// Default: "GHI"
@@ -367,6 +378,8 @@ func (o *ABitOfEverythingServiceCheckNestedEnumGetQueryParamsParams) SetDefaults
 
 		floatValueDefault = float32(0.2)
 
+		nestedAnnotationOkDefault = string("FALSE")
+
 		nestedPathEnumValueDefault = string("GHI")
 
 		pathEnumValueDefault = string("ABC")
@@ -376,6 +389,7 @@ func (o *ABitOfEverythingServiceCheckNestedEnumGetQueryParamsParams) SetDefaults
 		EnumValue:           &enumValueDefault,
 		EnumValueAnnotation: &enumValueAnnotationDefault,
 		FloatValue:          floatValueDefault,
+		NestedAnnotationOk:  &nestedAnnotationOkDefault,
 		NestedPathEnumValue: &nestedPathEnumValueDefault,
 		PathEnumValue:       &pathEnumValueDefault,
 	}
@@ -582,6 +596,17 @@ func (o *ABitOfEverythingServiceCheckNestedEnumGetQueryParamsParams) WithNestedA
 // SetNestedAnnotationName adds the nestedAnnotationName to the a bit of everything service check nested enum get query params params
 func (o *ABitOfEverythingServiceCheckNestedEnumGetQueryParamsParams) SetNestedAnnotationName(nestedAnnotationName *string) {
 	o.NestedAnnotationName = nestedAnnotationName
+}
+
+// WithNestedAnnotationOk adds the nestedAnnotationOk to the a bit of everything service check nested enum get query params params
+func (o *ABitOfEverythingServiceCheckNestedEnumGetQueryParamsParams) WithNestedAnnotationOk(nestedAnnotationOk *string) *ABitOfEverythingServiceCheckNestedEnumGetQueryParamsParams {
+	o.SetNestedAnnotationOk(nestedAnnotationOk)
+	return o
+}
+
+// SetNestedAnnotationOk adds the nestedAnnotationOk to the a bit of everything service check nested enum get query params params
+func (o *ABitOfEverythingServiceCheckNestedEnumGetQueryParamsParams) SetNestedAnnotationOk(nestedAnnotationOk *string) {
+	o.NestedAnnotationOk = nestedAnnotationOk
 }
 
 // WithNestedPathEnumValue adds the nestedPathEnumValue to the a bit of everything service check nested enum get query params params
@@ -1206,6 +1231,23 @@ func (o *ABitOfEverythingServiceCheckNestedEnumGetQueryParamsParams) WriteToRequ
 		if qNestedAnnotationName != "" {
 
 			if err := r.SetQueryParam("nestedAnnotation.name", qNestedAnnotationName); err != nil {
+				return err
+			}
+		}
+	}
+
+	if o.NestedAnnotationOk != nil {
+
+		// query param nestedAnnotation.ok
+		var qrNestedAnnotationOk string
+
+		if o.NestedAnnotationOk != nil {
+			qrNestedAnnotationOk = *o.NestedAnnotationOk
+		}
+		qNestedAnnotationOk := qrNestedAnnotationOk
+		if qNestedAnnotationOk != "" {
+
+			if err := r.SetQueryParam("nestedAnnotation.ok", qNestedAnnotationOk); err != nil {
 				return err
 			}
 		}

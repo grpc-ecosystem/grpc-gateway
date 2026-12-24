@@ -3,15 +3,18 @@ package runtime
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
@@ -62,7 +65,7 @@ func (j *JSONPb) marshalTo(w io.Writer, v interface{}) error {
 		if err != nil {
 			return err
 		}
-		if j.Indent != "" {
+		if j.Indent != "" && len(buf) > 0 {
 			b := &bytes.Buffer{}
 			if err := json.Indent(b, buf, "", j.Indent); err != nil {
 				return err
@@ -85,6 +88,7 @@ func (j *JSONPb) marshalTo(w io.Writer, v interface{}) error {
 var (
 	// protoMessageType is stored to prevent constant lookup of the same type at runtime.
 	protoMessageType = reflect.TypeFor[proto.Message]()
+	nullValueType    = reflect.TypeFor[structpb.NullValue]()
 )
 
 // marshalNonProto marshals a non-message field of a protobuf message.
@@ -117,6 +121,23 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 			return []byte("null"), nil
 		}
 
+		// Unlike an unset response_body, a bytes element is present even
+		// when nil. ProtoJSON encodes it as an empty base64 string.
+		if list, ok := rv.Interface().([][]byte); ok {
+			var normalized [][]byte
+			for i, b := range list {
+				if b == nil {
+					if normalized == nil {
+						normalized = slices.Clone(list)
+					}
+					normalized[i] = []byte{}
+				}
+			}
+			if normalized != nil {
+				return json.Marshal(normalized)
+			}
+		}
+
 		if rv.Type().Elem().Implements(protoMessageType) {
 			var buf bytes.Buffer
 			if err := buf.WriteByte('['); err != nil {
@@ -140,6 +161,7 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 		}
 
 		if rv.Type().Elem().Implements(typeProtoEnum) {
+			isNullValue := rv.Type().Elem() == nullValueType
 			var buf bytes.Buffer
 			if err := buf.WriteByte('['); err != nil {
 				return nil, err
@@ -150,11 +172,15 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 						return nil, err
 					}
 				}
+				if isNullValue {
+					buf.WriteString("null")
+					continue
+				}
 				var err error
-				if j.UseEnumNumbers {
-					_, err = buf.WriteString(strconv.FormatInt(rv.Index(i).Int(), 10))
+				if name, ok := enumName(rv.Index(i)); ok && !j.UseEnumNumbers {
+					_, err = buf.WriteString("\"" + name + "\"")
 				} else {
-					_, err = buf.WriteString("\"" + rv.Index(i).Interface().(protoEnum).String() + "\"")
+					_, err = buf.WriteString(strconv.FormatInt(rv.Index(i).Int(), 10))
 				}
 				if err != nil {
 					return nil, err
@@ -188,8 +214,15 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 
 	if rv.Kind() == reflect.Map {
 		m := make(map[string]*json.RawMessage)
+		// Stream chunks use map[string]any, where a nil response_body
+		// must keep its standalone semantics.
+		bytesMap := rv.Type().Elem() == reflect.TypeFor[[]byte]()
 		for _, k := range rv.MapKeys() {
-			buf, err := j.Marshal(rv.MapIndex(k).Interface())
+			value := rv.MapIndex(k)
+			if bytesMap && value.IsNil() {
+				value = reflect.ValueOf([]byte{})
+			}
+			buf, err := j.Marshal(value.Interface())
 			if err != nil {
 				return nil, err
 			}
@@ -197,8 +230,14 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 		}
 		return json.Marshal(m)
 	}
-	if enum, ok := rv.Interface().(protoEnum); ok && !j.UseEnumNumbers {
-		return json.Marshal(enum.String())
+	// NullValue is always JSON null, even with UseEnumNumbers.
+	if rv.Type() == nullValueType {
+		return []byte("null"), nil
+	}
+	if _, ok := rv.Interface().(protoEnum); ok && !j.UseEnumNumbers {
+		if name, ok := enumName(rv); ok {
+			return json.Marshal(name)
+		}
 	}
 	if k := rv.Kind(); k == reflect.Float32 || k == reflect.Float64 {
 		// encoding/json refuses NaN and infinities, which protojson writes
@@ -257,7 +296,21 @@ func (j *JSONPb) NewEncoder(w io.Writer) Encoder {
 
 func unmarshalJSONPb(data []byte, unmarshaler protojson.UnmarshalOptions, v interface{}) error {
 	d := json.NewDecoder(bytes.NewReader(data))
-	return decodeJSONPb(d, unmarshaler, v)
+	if err := decodeJSONPb(d, unmarshaler, v); err != nil {
+		return err
+	}
+	// Unmarshal is handed one whole message, so bytes after the first JSON
+	// value are a malformed body, not the next message of a stream: protojson
+	// and encoding/json both refuse them, and accepting them here discards
+	// part of the request without saying so. NewDecoder is left alone, since
+	// a client-streaming handler reads one value per call from it by design.
+	if tok, err := d.Token(); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected data after the JSON value: %v", tok)
+	}
+	return nil
 }
 
 func decodeJSONPb(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, v interface{}) error {
@@ -511,6 +564,20 @@ type protoEnum interface {
 }
 
 var typeProtoEnum = reflect.TypeFor[protoEnum]()
+
+// enumName returns the name of the enum value rv. Like protojson, it reports
+// false for a value of an open enum that has no name, which is written as its
+// number instead: its String method would return the number as a name.
+func enumName(rv reflect.Value) (string, bool) {
+	if e, ok := rv.Interface().(protoreflect.Enum); ok {
+		ev := e.Descriptor().Values().ByNumber(e.Number())
+		if ev == nil {
+			return "", false
+		}
+		return string(ev.Name()), true
+	}
+	return rv.Interface().(protoEnum).String(), true
+}
 
 var typeProtoMessage = reflect.TypeFor[proto.Message]()
 

@@ -80,6 +80,9 @@ type EchoServiceEcho4Params struct {
 	// NIDVal.
 	NIDVal *string
 
+	// NoNote.
+	NoNote *string
+
 	// NoProgress.
 	//
 	// Format: int64
@@ -95,11 +98,6 @@ type EchoServiceEcho4Params struct {
 
 	// StatusNote.
 	StatusNote string
-
-	// StatusProgress.
-	//
-	// Format: int64
-	StatusProgress *string
 
 	timeout    time.Duration
 	Context    context.Context
@@ -209,6 +207,17 @@ func (o *EchoServiceEcho4Params) SetNIDVal(nIDVal *string) {
 	o.NIDVal = nIDVal
 }
 
+// WithNoNote adds the noNote to the echo service echo4 params
+func (o *EchoServiceEcho4Params) WithNoNote(noNote *string) *EchoServiceEcho4Params {
+	o.SetNoNote(noNote)
+	return o
+}
+
+// SetNoNote adds the noNote to the echo service echo4 params
+func (o *EchoServiceEcho4Params) SetNoNote(noNote *string) {
+	o.NoNote = noNote
+}
+
 // WithNoProgress adds the noProgress to the echo service echo4 params
 func (o *EchoServiceEcho4Params) WithNoProgress(noProgress *string) *EchoServiceEcho4Params {
 	o.SetNoProgress(noProgress)
@@ -251,17 +260,6 @@ func (o *EchoServiceEcho4Params) WithStatusNote(statusNote string) *EchoServiceE
 // SetStatusNote adds the statusNote to the echo service echo4 params
 func (o *EchoServiceEcho4Params) SetStatusNote(statusNote string) {
 	o.StatusNote = statusNote
-}
-
-// WithStatusProgress adds the statusProgress to the echo service echo4 params
-func (o *EchoServiceEcho4Params) WithStatusProgress(statusProgress *string) *EchoServiceEcho4Params {
-	o.SetStatusProgress(statusProgress)
-	return o
-}
-
-// SetStatusProgress adds the statusProgress to the echo service echo4 params
-func (o *EchoServiceEcho4Params) SetStatusProgress(statusProgress *string) {
-	o.StatusProgress = statusProgress
 }
 
 // WriteToRequest writes these params to a swagger request
@@ -333,6 +331,23 @@ func (o *EchoServiceEcho4Params) WriteToRequest(r runtime.ClientRequest, reg str
 		}
 	}
 
+	if o.NoNote != nil {
+
+		// query param no.note
+		var qrNoNote string
+
+		if o.NoNote != nil {
+			qrNoNote = *o.NoNote
+		}
+		qNoNote := qrNoNote
+		if qNoNote != "" {
+
+			if err := r.SetQueryParam("no.note", qNoNote); err != nil {
+				return err
+			}
+		}
+	}
+
 	if o.NoProgress != nil {
 
 		// query param no.progress
@@ -387,23 +402,6 @@ func (o *EchoServiceEcho4Params) WriteToRequest(r runtime.ClientRequest, reg str
 	// path param status.note
 	if err := r.SetPathParam("status.note", o.StatusNote); err != nil {
 		return err
-	}
-
-	if o.StatusProgress != nil {
-
-		// query param status.progress
-		var qrStatusProgress string
-
-		if o.StatusProgress != nil {
-			qrStatusProgress = *o.StatusProgress
-		}
-		qStatusProgress := qrStatusProgress
-		if qStatusProgress != "" {
-
-			if err := r.SetQueryParam("status.progress", qStatusProgress); err != nil {
-				return err
-			}
-		}
 	}
 
 	if len(res) > 0 {

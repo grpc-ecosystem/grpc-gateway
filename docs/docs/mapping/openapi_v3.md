@@ -261,6 +261,10 @@ service BookService {
 - `google.protobuf.Struct` and `google.protobuf.Empty` query parameters are
   typed as strings, since the runtime reads a `Struct` as its JSON encoding
   and an `Empty` as an empty value or `{}`.
+- `google.protobuf.Any` and `google.protobuf.ListValue` query parameters are
+  expanded into their fields (`detail.typeUrl`, `detail.value`,
+  `tags.values`) like other messages, since the runtime can't read either
+  from a single query value.
 - `body="*"` synthesises an inline object schema that includes every request
   field **except** path parameters.
 - `body="field"` uses that single field's type as the request body.
@@ -537,7 +541,8 @@ valid responses.
 RPCs returning `google.api.HttpBody` emit a `200` whose content is `*/*`
 with no schema. The runtime writes the message's `data` as the raw response
 body, with its `content_type` as the `Content-Type`, so the response can be
-of any media type.
+of any media type. The same goes for a `response_body` that selects a
+`google.api.HttpBody` field.
 
 ### Error responses
 
@@ -642,6 +647,91 @@ rpc GetFoo(GetFooRequest) returns (Foo) {
   };
 }
 ```
+
+A response can also have `links` to operations a client can call next with
+values from it, keyed by a short link name. A link names its target with
+`operation_id`, which must be the operationId of an operation in the same
+document (the generated `<Service>_<Method>` or one set with
+`openapiv3_operation.operation_id`). `parameters` maps the target's
+parameter names to runtime expressions such as `$response.body#/id`, and
+`request_body` sets its body the same way. Values are written as given, so
+they aren't checked against the target's parameters. Links used by many
+responses can be declared under `openapiv3_document.components.links` and
+referenced with `ref`, which becomes a `$ref: '#/components/links/<name>'`.
+
+```protobuf
+option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_document) = {
+  components: {
+    links: {
+      key: "GetUserById"
+      value: {
+        operation_id: "UserService_GetUser"
+        parameters: {key: "id", value: "$response.body#/id"}
+      }
+    }
+  }
+};
+
+rpc CreateUser(CreateUserRequest) returns (User) {
+  option (google.api.http) = {post: "/v1/users", body: "*"};
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+    responses: {
+      key: "200"
+      value: {
+        description: "The new user."
+        messages: "example.v1.User"
+        links: {
+          key: "GetUser"
+          value: {ref: "GetUserById"}
+        }
+      }
+    }
+  };
+}
+```
+
+### Callbacks
+
+If your API calls the client back later, for example to deliver events to a
+webhook URL given in the request, `callbacks` on `openapiv3_operation`
+documents those requests. Each callback is keyed by a name of your choosing
+and lists its `requests`. A request needs an `expression`, the runtime
+expression for the URL it's sent to such as `{$request.body#/callbackUrl}`,
+and a `method`. It can have a `summary`, a `description`, a `request_body`
+and the `responses` the API expects back, written like those of an
+operation. A callback request has no HTTP rule to derive a body from, so its
+`request_body` must list `messages` or `ref` a component request body.
+Requests with the same expression end up in one path item, so they need
+different methods.
+
+Callbacks shared by many operations can be declared under
+`openapiv3_document.components.callbacks` and referenced with `ref`, which
+becomes a `$ref: '#/components/callbacks/<name>'`.
+
+```protobuf
+rpc Subscribe(SubscribeRequest) returns (Subscription) {
+  option (google.api.http) = {post: "/v1/subscriptions", body: "*"};
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+    callbacks: {
+      key: "onEvent"
+      value: {
+        requests: {
+          expression: "{$request.body#/callbackUrl}"
+          method: "POST"
+          request_body: {messages: "example.v1.Event"}
+          responses: {
+            key: "204"
+            value: {description: "The event was received."}
+          }
+        }
+      }
+    }
+  };
+}
+```
+
+The gateway doesn't send these requests: callbacks only document what your
+server does.
 
 ### Server streaming
 

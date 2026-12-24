@@ -1,6 +1,9 @@
 package descriptor
 
 import (
+	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -477,5 +480,109 @@ func TestParameterConvertFuncExprPresence(t *testing.T) {
 				t.Errorf("param.ConvertFuncExpr() = %q; want %q", got, spec.want)
 			}
 		})
+	}
+}
+
+// TestParameterOpaqueConvertFuncExpr checks that OpaqueConvertFuncExpr always
+// selects value-returning scalar converters for proto2 and proto3 optional
+// fields (matching opaque setter signatures) while preserving slice and
+// well-known-type converters.
+func TestParameterOpaqueConvertFuncExpr(t *testing.T) {
+	for _, spec := range []struct {
+		name           string
+		syntax         string
+		label          descriptorpb.FieldDescriptorProto_Label
+		typ            descriptorpb.FieldDescriptorProto_Type
+		typeName       string
+		proto3Optional bool
+		want           string
+	}{
+		{name: "proto3 optional string", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_STRING, proto3Optional: true, want: "runtime.String"},
+		{name: "proto3 optional int32", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_INT32, proto3Optional: true, want: "runtime.Int32"},
+		{name: "proto3 optional bytes", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_BYTES, proto3Optional: true, want: "runtime.Bytes"},
+		{name: "proto2 string", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_STRING, want: "runtime.String"},
+		{name: "proto2 int64", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_REQUIRED, typ: descriptorpb.FieldDescriptorProto_TYPE_INT64, want: "runtime.Int64"},
+		{name: "proto2 repeated string", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED, typ: descriptorpb.FieldDescriptorProto_TYPE_STRING, want: "runtime.StringSlice"},
+		{name: "proto2 repeated bytes", syntax: "proto2", label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED, typ: descriptorpb.FieldDescriptorProto_TYPE_BYTES, want: "runtime.BytesSlice"},
+		{name: "proto3 optional well-known type", syntax: "proto3", label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL, typ: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, typeName: ".google.protobuf.Timestamp", proto3Optional: true, want: "runtime.Timestamp"},
+	} {
+		t.Run(spec.name, func(t *testing.T) {
+			file := &File{FileDescriptorProto: &descriptorpb.FileDescriptorProto{Syntax: proto.String(spec.syntax)}}
+			msg := &Message{File: file, DescriptorProto: &descriptorpb.DescriptorProto{Name: proto.String("Request")}}
+			fdp := &descriptorpb.FieldDescriptorProto{
+				Name:           proto.String("value"),
+				Label:          spec.label.Enum(),
+				Type:           spec.typ.Enum(),
+				Proto3Optional: proto.Bool(spec.proto3Optional),
+			}
+			if spec.typeName != "" {
+				fdp.TypeName = proto.String(spec.typeName)
+			}
+			field := &Field{
+				Message:              msg,
+				FieldDescriptorProto: fdp,
+			}
+			param := Parameter{
+				FieldPath: FieldPath{{Name: "value", Target: field}},
+				Target:    field,
+			}
+			got, err := param.OpaqueConvertFuncExpr()
+			if err != nil {
+				t.Fatalf("param.OpaqueConvertFuncExpr() failed with %v; want success", err)
+			}
+			if got != spec.want {
+				t.Errorf("param.OpaqueConvertFuncExpr() = %q; want %q", got, spec.want)
+			}
+		})
+	}
+}
+
+func TestFieldPathAssignableExprPrepOneofMismatchError(t *testing.T) {
+	file := &File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			Syntax: proto.String("proto3"),
+		},
+		GoPkg: GoPackage{Path: "example", Name: "example"},
+	}
+	msg := &Message{
+		File: file,
+		DescriptorProto: &descriptorpb.DescriptorProto{
+			Name: proto.String("SimpleMessage"),
+			OneofDecl: []*descriptorpb.OneofDescriptorProto{
+				{Name: proto.String("code")},
+			},
+		},
+	}
+	langField := &Field{
+		Message: msg,
+		FieldDescriptorProto: &descriptorpb.FieldDescriptorProto{
+			Name:       proto.String("lang"),
+			Number:     proto.Int32(1),
+			Label:      descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+			Type:       descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+			OneofIndex: proto.Int32(0),
+		},
+	}
+	msg.Fields = []*Field{langField}
+	file.Messages = []*Message{msg}
+
+	fieldPath := FieldPath{{Name: "lang", Target: langField}}
+	got := fieldPath.AssignableExprPrep("protoReq", "example")
+
+	// The generated code reports the type the oneof is already set to, e.g.
+	// by a body that set another member, when it doesn't match the field
+	// being assigned. Format the message the way the generated code does.
+	m := regexp.MustCompile(`status\.Errorf\(codes\.InvalidArgument, ("[^"]*"),\s*protoReq\.Code\)`).FindStringSubmatch(got)
+	if m == nil {
+		t.Fatalf("AssignableExprPrep missing oneof type mismatch error in:\n%s", got)
+	}
+	format, err := strconv.Unquote(m[1])
+	if err != nil {
+		t.Fatalf("strconv.Unquote(%s) failed: %v", m[1], err)
+	}
+	type SimpleMessage_LineNum struct{ LineNum int64 }
+	msgText := fmt.Sprintf(format, &SimpleMessage_LineNum{LineNum: 3})
+	if want := "expect type: *SimpleMessage_Lang, but: *descriptor.SimpleMessage_LineNum"; msgText != want {
+		t.Errorf("oneof type mismatch error = %q; want %q", msgText, want)
 	}
 }

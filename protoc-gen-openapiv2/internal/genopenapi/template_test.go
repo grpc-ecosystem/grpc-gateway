@@ -675,8 +675,8 @@ func TestMessageToQueryParameters(t *testing.T) {
 
 // TestMessageToQueryParametersWithOneOfPathParams checks that when a member of a
 // oneof group is bound to a path parameter, the other members of that same group
-// are not emitted as query parameters, while oneof groups in nested messages are
-// left untouched.
+// are not emitted as query parameters, at the top level and in nested messages,
+// while the oneof groups of other messages are left untouched.
 func TestMessageToQueryParametersWithOneOfPathParams(t *testing.T) {
 	// simpleMessageDescs mirrors the SimpleMessage/Embedded pair used by the echo
 	// service example, which is the canonical reproduction of the reported issue.
@@ -916,6 +916,68 @@ func TestMessageToQueryParametersWithOneOfPathParams(t *testing.T) {
 			},
 		},
 		{
+			// The path parameter sets a member of Embedded's oneof "mark" in status,
+			// and none in no, which is of the same type.
+			Descr:      "oneof sibling of a nested path parameter is omitted",
+			PathParams: []string{"status.note"},
+			MsgDescs:   simpleMessageDescs(),
+			Message:    "SimpleMessage",
+			Params: []openapiParameterObject{
+				{
+					Name:     "id",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+				},
+				{
+					Name:     "num",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+					Format:   "int64",
+				},
+				{
+					Name:     "line_num",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+					Format:   "int64",
+				},
+				{
+					Name:     "lang",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+				},
+				{
+					Name:     "en",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+					Format:   "int64",
+				},
+				{
+					Name:     "no.progress",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+					Format:   "int64",
+				},
+				{
+					Name:     "no.note",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+				},
+				{
+					Name:     "resource_id",
+					In:       "query",
+					Required: false,
+					Type:     "string",
+				},
+			},
+		},
+		{
 			Descr:      "path parameter outside a oneof keeps every oneof member",
 			PathParams: []string{"id"},
 			MsgDescs:   simpleMessageDescs(),
@@ -1107,6 +1169,93 @@ func TestMessageToQueryParametersWithOneOfPathParams(t *testing.T) {
 				t.Errorf("expected %v, got %v", test.Params, params)
 			}
 		})
+	}
+}
+
+// TestMessageToQueryParametersWithNestedPathParamOfSharedType checks that a
+// nested path parameter only removes its own field from the query parameters,
+// and not the same field reached through another field of the same message
+// type.
+func TestMessageToQueryParametersWithNestedPathParamOfSharedType(t *testing.T) {
+	msgDescs := []*descriptorpb.DescriptorProto{
+		{
+			Name: proto.String("Address"),
+			Field: []*descriptorpb.FieldDescriptorProto{
+				{
+					Name:   proto.String("id"),
+					Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+					Number: proto.Int32(1),
+				},
+				{
+					Name:   proto.String("city"),
+					Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+					Number: proto.Int32(2),
+				},
+			},
+		},
+		{
+			Name: proto.String("ExampleMessage"),
+			Field: []*descriptorpb.FieldDescriptorProto{
+				{
+					Name:     proto.String("shipping"),
+					Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+					TypeName: proto.String(".example.Address"),
+					Number:   proto.Int32(1),
+				},
+				{
+					Name:     proto.String("billing"),
+					Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+					TypeName: proto.String(".example.Address"),
+					Number:   proto.Int32(2),
+				},
+			},
+		},
+	}
+	reg := descriptor.NewRegistry()
+	err := reg.Load(&pluginpb.CodeGeneratorRequest{
+		ProtoFile: []*descriptorpb.FileDescriptorProto{{
+			SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+			Name:           proto.String("example.proto"),
+			Package:        proto.String("example"),
+			MessageType:    msgDescs,
+			Options: &descriptorpb.FileOptions{
+				GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("failed to load code generator request: %v", err)
+	}
+	message, err := reg.LookupMsg("", ".example.ExampleMessage")
+	if err != nil {
+		t.Fatalf("failed to lookup message: %s", err)
+	}
+	address, err := reg.LookupMsg("", ".example.Address")
+	if err != nil {
+		t.Fatalf("failed to lookup message: %s", err)
+	}
+
+	// The path parameter {shipping.id}.
+	id := address.Fields[0]
+	pathParams := []descriptor.Parameter{{
+		FieldPath: descriptor.FieldPath{
+			{Name: "shipping", Target: message.Fields[0]},
+			{Name: "id", Target: id},
+		},
+		Target: id,
+	}}
+
+	params, err := messageToQueryParameters(message, reg, pathParams, nil, "")
+	if err != nil {
+		t.Fatalf("failed to convert message to query parameters: %s", err)
+	}
+	var names []string
+	for _, p := range params {
+		names = append(names, p.Name)
+	}
+	want := []string{"shipping.city", "billing.id", "billing.city"}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("got query parameters %q, want %q", names, want)
 	}
 }
 
@@ -1519,6 +1668,82 @@ func TestMessageToQueryParametersWithJsonName(t *testing.T) {
 	}
 }
 
+func TestMessageToQueryParametersRequiredFromOpenAPIConfig(t *testing.T) {
+	msgDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("ExampleMessage"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:     proto.String("field_a"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number:   proto.Int32(1),
+				JsonName: proto.String("fieldA"),
+			},
+			{
+				Name:     proto.String("field_b"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number:   proto.Int32(2),
+				JsonName: proto.String("fieldB"),
+			},
+		},
+	}
+	file := &descriptorpb.FileDescriptorProto{
+		SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+		Name:           proto.String("example.proto"),
+		Package:        proto.String("example"),
+		MessageType:    []*descriptorpb.DescriptorProto{msgDesc},
+		Options: &descriptorpb.FileOptions{
+			GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+		},
+	}
+
+	reg := descriptor.NewRegistry()
+	if err := reg.Load(&pluginpb.CodeGeneratorRequest{
+		ProtoFile: []*descriptorpb.FileDescriptorProto{file},
+	}); err != nil {
+		t.Fatalf("failed to load code generator request: %v", err)
+	}
+	if err := reg.RegisterOpenAPIOptions(&openapiconfig.OpenAPIOptions{
+		Message: []*openapiconfig.OpenAPIMessageOption{
+			{
+				Message: "example.ExampleMessage",
+				Option: &openapi_options.Schema{
+					JsonSchema: &openapi_options.JSONSchema{
+						Required: []string{"field_b"},
+					},
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("failed to register OpenAPI options: %v", err)
+	}
+
+	message, err := reg.LookupMsg("", ".example.ExampleMessage")
+	if err != nil {
+		t.Fatalf("failed to lookup message: %s", err)
+	}
+	params, err := messageToQueryParameters(message, reg, []descriptor.Parameter{}, nil, "")
+	if err != nil {
+		t.Fatalf("failed to convert message to query parameters: %s", err)
+	}
+	want := []openapiParameterObject{
+		{
+			Name:     "field_a",
+			In:       "query",
+			Required: false,
+			Type:     "string",
+		},
+		{
+			Name:     "field_b",
+			In:       "query",
+			Required: true,
+			Type:     "string",
+		},
+	}
+	if !reflect.DeepEqual(params, want) {
+		t.Errorf("expected %#v, got %#v", want, params)
+	}
+}
+
 func TestMessageToQueryParametersWellKnownTypes(t *testing.T) {
 	type test struct {
 		MsgDescs          []*descriptorpb.DescriptorProto
@@ -1686,6 +1911,72 @@ func TestMessageToQueryParametersWellKnownTypes(t *testing.T) {
 		if !reflect.DeepEqual(params, test.Params) {
 			t.Errorf("expected %v, got %v", test.Params, params)
 		}
+	}
+}
+
+func TestMessageToQueryParametersPatchWithoutBody(t *testing.T) {
+	reg := descriptor.NewRegistry()
+	reg.SetAllowPatchFeature(true)
+	err := reg.Load(&pluginpb.CodeGeneratorRequest{
+		ProtoFile: []*descriptorpb.FileDescriptorProto{
+			{
+				SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+				Name:           proto.String("google/well_known.proto"),
+				Package:        proto.String("google.protobuf"),
+				MessageType: []*descriptorpb.DescriptorProto{
+					protodesc.ToDescriptorProto((&field_mask.FieldMask{}).ProtoReflect().Descriptor()),
+				},
+				Options: &descriptorpb.FileOptions{
+					GoPackage: proto.String("google/well_known"),
+				},
+			},
+			{
+				SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+				Name:           proto.String("acme/example.proto"),
+				Package:        proto.String("example"),
+				Dependency:     []string{"google/well_known.proto"},
+				MessageType: []*descriptorpb.DescriptorProto{
+					{
+						Name: proto.String("ExampleMessage"),
+						Field: []*descriptorpb.FieldDescriptorProto{
+							{
+								Name:     proto.String("update_mask"),
+								Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+								TypeName: proto.String(".google.protobuf.FieldMask"),
+								Number:   proto.Int32(1),
+							},
+						},
+					},
+				},
+				Options: &descriptorpb.FileOptions{
+					GoPackage: proto.String("acme/example"),
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to load CodeGeneratorRequest: %v", err)
+	}
+
+	message, err := reg.LookupMsg("", ".example.ExampleMessage")
+	if err != nil {
+		t.Fatalf("failed to lookup message: %s", err)
+	}
+	// Without a body, update_mask can only be set from the query string.
+	params, err := messageToQueryParameters(message, reg, []descriptor.Parameter{}, nil, "PATCH")
+	if err != nil {
+		t.Fatalf("failed to convert message to query parameters: %s", err)
+	}
+	want := []openapiParameterObject{
+		{
+			Name:     "update_mask",
+			In:       "query",
+			Required: false,
+			Type:     "string",
+		},
+	}
+	if !reflect.DeepEqual(params, want) {
+		t.Errorf("expected %v, got %v", want, params)
 	}
 }
 
@@ -2780,6 +3071,100 @@ func TestApplyTemplateOverrideWithOperation(t *testing.T) {
 	})
 }
 
+func TestApplyTemplateOperationIDWithAdditionalBindings(t *testing.T) {
+	msgdesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("ExampleMessage"),
+	}
+	meth := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("Example"),
+		InputType:  proto.String("ExampleMessage"),
+		OutputType: proto.String("ExampleMessage"),
+		Options:    &descriptorpb.MethodOptions{},
+	}
+	proto.SetExtension(meth.Options, openapi_options.E_Openapiv2Operation, &openapi_options.Operation{
+		OperationId: "MyExample",
+	})
+	svc := &descriptorpb.ServiceDescriptorProto{
+		Name:   proto.String("ExampleService"),
+		Method: []*descriptorpb.MethodDescriptorProto{meth},
+	}
+	msg := &descriptor.Message{
+		DescriptorProto: msgdesc,
+	}
+	binding := func(method, path string) *descriptor.Binding {
+		return &descriptor.Binding{
+			HTTPMethod: method,
+			Body:       &descriptor.Body{FieldPath: nil},
+			PathTmpl: httprule.Template{
+				Version:  1,
+				OpCodes:  []int{0, 0},
+				Template: path,
+			},
+		}
+	}
+	file := &descriptor.File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+			Name:           proto.String("example.proto"),
+			Package:        proto.String("example"),
+			MessageType:    []*descriptorpb.DescriptorProto{msgdesc},
+			Service:        []*descriptorpb.ServiceDescriptorProto{svc},
+			Options: &descriptorpb.FileOptions{
+				GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+			},
+		},
+		GoPkg: descriptor.GoPackage{
+			Path: "example.com/path/to/example/example.pb",
+			Name: "example_pb",
+		},
+		Messages: []*descriptor.Message{msg},
+		Services: []*descriptor.Service{
+			{
+				ServiceDescriptorProto: svc,
+				Methods: []*descriptor.Method{
+					{
+						MethodDescriptorProto: meth,
+						RequestType:           msg,
+						ResponseType:          msg,
+						Bindings: []*descriptor.Binding{
+							binding("PUT", "/v1/echo"),
+							binding("PATCH", "/v1/echo"),
+							binding("POST", "/v2/echo"),
+						},
+					},
+				},
+			},
+		},
+	}
+
+	reg := descriptor.NewRegistry()
+	if err := AddErrorDefs(reg); err != nil {
+		t.Fatalf("AddErrorDefs(%#v) failed with %v; want success", reg, err)
+	}
+	fileCL := crossLinkFixture(file)
+	if err := reg.Load(reqFromFile(fileCL)); err != nil {
+		t.Fatalf("reg.Load(%#v) failed with %v; want success", *file, err)
+	}
+	result, err := applyTemplate(param{File: fileCL, reg: reg})
+	if err != nil {
+		t.Fatalf("applyTemplate(%#v) failed with %v; want success", *file, err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		got  string
+		want string
+	}{
+		{name: "PUT /v1/echo", got: result.getPathItemObject("/v1/echo").Put.OperationID, want: "MyExample"},
+		{name: "PATCH /v1/echo", got: result.getPathItemObject("/v1/echo").Patch.OperationID, want: "MyExample2"},
+		{name: "POST /v2/echo", got: result.getPathItemObject("/v2/echo").Post.OperationID, want: "MyExample3"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: OperationID = %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
 func TestOpenAPIConfigOptionsTakePrecedenceOverProtoOptions(t *testing.T) {
 	methodOptions := &descriptorpb.MethodOptions{}
 	proto.SetExtension(methodOptions, openapi_options.E_Openapiv2Operation, &openapi_options.Operation{
@@ -3714,6 +4099,72 @@ func TestValidateDefaultValueType(t *testing.T) {
 			"",
 			errors.New("the provided default value \"\\\"string\\\"\" does not match provided type \"integer\""),
 		},
+		{
+			"number",
+			"+1",
+			"",
+			errors.New("the provided default value \"+1\" does not match provider type \"number\""),
+		},
+		{
+			"number",
+			".5",
+			"",
+			errors.New("the provided default value \".5\" does not match provider type \"number\""),
+		},
+		{
+			"number",
+			"1.",
+			"",
+			errors.New("the provided default value \"1.\" does not match provider type \"number\""),
+		},
+		{
+			"number",
+			"0x1p4",
+			"",
+			errors.New("the provided default value \"0x1p4\" does not match provider type \"number\""),
+		},
+		{
+			"integer",
+			"0x10",
+			"",
+			errors.New("the provided default value \"0x10\" does not match provided type \"integer\""),
+		},
+		{
+			"integer",
+			"010",
+			"",
+			errors.New("the provided default value \"010\" does not match provided type \"integer\""),
+		},
+		{
+			"integer",
+			"+5",
+			"",
+			errors.New("the provided default value \"+5\" does not match provided type \"integer\""),
+		},
+		{
+			"integer",
+			"1_000",
+			"",
+			errors.New("the provided default value \"1_000\" does not match provided type \"integer\""),
+		},
+		{
+			"integer",
+			"0x10",
+			"int32",
+			errors.New("the provided default value \"0x10\" does not match provided type \"integer\""),
+		},
+		{
+			"number",
+			"-1.5e3",
+			"",
+			nil,
+		},
+		{
+			"integer",
+			"-0",
+			"int32",
+			nil,
+		},
 	}
 	for _, v := range tests {
 		err := validateDefaultValueTypeAndFormat(v.Type, v.Value, v.Format)
@@ -3724,7 +4175,8 @@ func TestValidateDefaultValueType(t *testing.T) {
 			}
 		} else {
 			if err == nil {
-				t.Error("expected update error not returned")
+				t.Errorf("expected error for %s default %q not returned", v.Type, v.Value)
+				continue
 			}
 			if err.Error() != v.expectedError.Error() {
 				t.Errorf("expected error malformed, expected %q, got %q", v.expectedError.Error(), err.Error())
@@ -5430,6 +5882,9 @@ func TestTemplateToOpenAPIPathExpandSlashed(t *testing.T) {
 		{"/test/{name=test-cases/*}", "/test/test-cases/{test-case}", getParameters([]string{"name"}), []string{"test-case"}, false},
 		{"/test/{test_type.name=test_cases/*}", "/test/test_cases/{testCase}", getParameters([]string{"test_type.name"}), []string{"testCase"}, true},
 		{"/test/{test_type.name=test_cases/*}", "/test/test_cases/{test_case}", getParameters([]string{"test_type.name"}), []string{"test_case"}, false},
+		// Fields with a custom json_name.
+		{"/test/{json_name=test_cases/*}", "/test/test_cases/{testCase}", getParameters([]string{"json_name"}), []string{"testCase"}, true},
+		{"/test/{field_abc.field_newName=test_cases/*}", "/test/test_cases/{testCase}", getParameters([]string{"field_abc.field_newName"}), []string{"testCase"}, true},
 	}
 	reg := descriptor.NewRegistry()
 	reg.SetExpandSlashedPathPatterns(true)
@@ -5588,7 +6043,7 @@ func templateToRegexpMap(path string, reg *descriptor.Registry, fields []*descri
 }
 
 func templateToExpandedPath(path string, reg *descriptor.Registry, fields []*descriptor.Field, msgs []*descriptor.Message, pathParams []descriptor.Parameter) (string, []descriptor.Parameter) {
-	pathParts, pathParams := expandPathPatterns(templateToParts(path, reg, fields, msgs), pathParams, reg)
+	pathParts, pathParams := expandPathPatterns(templateToParts(path, reg, fields, msgs), pathParams, reg, fields, msgs)
 	return partsToOpenAPIPath(pathParts, make(map[string]string)), pathParams
 }
 
@@ -5607,6 +6062,8 @@ func TestFQMNToRegexpMap(t *testing.T) {
 			"test2": "divisions/[^/]+",
 		}},
 		{"/v1/{name=projects/*/topics/*}:delete", map[string]string{"name": "projects/[^/]+/topics/[^/]+"}},
+		{"/v1/{name=apis/v1.0/*}", map[string]string{"name": `apis/v1\.0/[^/]+`}},
+		{"/v1/{name=a+b/(c)/$d/**}", map[string]string{"name": `a\+b/\(c\)/\$d/.+`}},
 	}
 	reg := descriptor.NewRegistry()
 	for _, data := range tests {
@@ -14975,6 +15432,63 @@ func TestUpdateSwaggerObjectFromJSONSchemaZeroMinMax(t *testing.T) {
 			}
 			if string(got) != tt.want {
 				t.Errorf("got %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRenderEnumerationsAsDefinitionHiddenZeroValue(t *testing.T) {
+	internalOption := &descriptorpb.EnumValueOptions{}
+	proto.SetExtension(internalOption, visibility.E_ValueVisibility, &visibility.VisibilityRule{Restriction: "INTERNAL"})
+	enumDesc := &descriptorpb.EnumDescriptorProto{
+		Name: proto.String("Kind"),
+		Value: []*descriptorpb.EnumValueDescriptorProto{
+			{Name: proto.String("KIND_UNSPECIFIED"), Number: proto.Int32(0), Options: internalOption},
+			{Name: proto.String("KIND_A"), Number: proto.Int32(1)},
+		},
+	}
+	fileDesc := &descriptorpb.FileDescriptorProto{
+		SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+		Name:           proto.String("example.proto"),
+		Package:        proto.String("example"),
+		EnumType:       []*descriptorpb.EnumDescriptorProto{enumDesc},
+		Options: &descriptorpb.FileOptions{
+			GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+		},
+	}
+
+	for _, enumsAsInts := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enumsAsInts=%v", enumsAsInts), func(t *testing.T) {
+			reg := descriptor.NewRegistry()
+			reg.SetEnumsAsInts(enumsAsInts)
+			if err := reg.Load(&pluginpb.CodeGeneratorRequest{
+				ProtoFile: []*descriptorpb.FileDescriptorProto{fileDesc},
+			}); err != nil {
+				t.Fatalf("failed to load code generator request: %v", err)
+			}
+			enum, err := reg.LookupEnum("", ".example.Kind")
+			if err != nil {
+				t.Fatalf("failed to look up enum: %v", err)
+			}
+
+			defs := openapiDefinitionsObject{}
+			renderEnumerationsAsDefinition(enumMap{enum.FQEN(): enum}, defs, reg, refMap{})
+			schema, ok := defs["Kind"]
+			if !ok {
+				t.Fatalf("definition Kind not rendered, got %v", defs)
+			}
+
+			// The zero value is hidden, so it is not one of the listed values
+			// and must not be given as the default either.
+			var want interface{} = []string{"KIND_A"}
+			if enumsAsInts {
+				want = []int{1}
+			}
+			if !reflect.DeepEqual(schema.Enum, want) {
+				t.Errorf("enum: got %v, want %v", schema.Enum, want)
+			}
+			if schema.Default != nil {
+				t.Errorf("default: got %v, want none", schema.Default)
 			}
 		})
 	}

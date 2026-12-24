@@ -84,8 +84,7 @@ func HTTPError(ctx context.Context, mux *ServeMux, marshaler Marshaler, w http.R
 // HTTPStreamError uses the mux-configured stream error handler to notify error to the client without closing the connection.
 func HTTPStreamError(ctx context.Context, mux *ServeMux, marshaler Marshaler, w http.ResponseWriter, r *http.Request, err error) {
 	st := mux.streamErrorHandler(ctx, err)
-	msg := errorChunk(st)
-	buf, err := marshaler.Marshal(msg)
+	buf, err := marshalStreamError(marshaler, st)
 	if err != nil {
 		grpclog.Errorf("Failed to marshal an error: %v", err)
 		return
@@ -138,19 +137,53 @@ func DefaultHTTPErrorHandler(ctx context.Context, mux *ServeMux, marshaler Marsh
 		w.Header().Set("Www-Authenticate", s.Message())
 	}
 
+	// The status the client is told about is the one the backend reported, even
+	// where the body cannot be built below: a client decides whether to retry
+	// from the status, and answering 500 to a PermissionDenied asks it to retry
+	// something that can never succeed.
+	st := HTTPStatusFromCode(s.Code())
+	if customStatus != nil {
+		st = customStatus.HTTPStatus
+	}
+
 	buf, merr := marshaler.Marshal(respRw)
 	if merr != nil {
 		grpclog.Errorf("Failed to marshal error message %q: %v", s, merr)
-		w.WriteHeader(http.StatusInternalServerError)
-		if _, err := io.WriteString(w, fallback); err != nil {
-			grpclog.Errorf("Failed to write response: %v", err)
+
+		// A status carries its details as Any values, whose types a gateway
+		// binary need not link: nothing here imports the standard
+		// google.rpc.* details, so a backend attaching one of those is enough
+		// to reach this. Report the code and message without the details
+		// rather than dropping a status the client could have acted on.
+		bare := s.Proto()
+		bare.Details = nil
+		buf, merr = marshaler.Marshal(bare)
+		if merr != nil {
+			grpclog.Errorf("Failed to marshal error message %q without its details: %v", s, merr)
+			w.WriteHeader(st)
+			if _, err := io.WriteString(w, fallback); err != nil {
+				grpclog.Errorf("Failed to write response: %v", err)
+			}
+			return
 		}
-		return
 	}
 
 	md, ok := ServerMetadataFromContext(ctx)
 	if ok {
+		// ForwardResponseMessage and ForwardResponseStream write the header
+		// metadata before they can fail (a response option, the rewriter or
+		// the marshaler) and hand the error to this handler. Replace those
+		// headers instead of adding every value a second time.
+		for k := range md.HeaderMD {
+			if h, ok := mux.outgoingHeaderMatcher(k); ok {
+				w.Header().Del(h)
+			}
+		}
 		handleForwardResponseServerMetadata(w, mux, md)
+
+		// The matcher may let the backend's content-type (application/grpc)
+		// through. The body is written by marshaler, as in ForwardResponseMessage.
+		w.Header().Set("Content-Type", contentType)
 
 		// RFC 7230 https://tools.ietf.org/html/rfc7230#section-4.1.2
 		// Unless the request includes a TE header field indicating "trailers"
@@ -163,11 +196,6 @@ func DefaultHTTPErrorHandler(ctx context.Context, mux *ServeMux, marshaler Marsh
 			handleForwardResponseTrailerHeader(w, mux, md)
 			w.Header().Set("Transfer-Encoding", "chunked")
 		}
-	}
-
-	st := HTTPStatusFromCode(s.Code())
-	if customStatus != nil {
-		st = customStatus.HTTPStatus
 	}
 
 	w.WriteHeader(st)

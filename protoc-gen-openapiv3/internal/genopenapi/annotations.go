@@ -216,6 +216,11 @@ func applyDocumentOverride(doc *Document, d *options.Document) error {
 			return fmt.Errorf("openapiv3 document components: %w", err)
 		}
 		doc.Components.Headers = headers
+		links, err := convertComponentLinks(c.GetLinks())
+		if err != nil {
+			return fmt.Errorf("openapiv3 document components: %w", err)
+		}
+		doc.Components.Links = links
 	}
 	doc.Security = convertSecurityRequirements(d.GetSecurity())
 	if err := checkSecurityRequirements(doc.Security, doc.Components.SecuritySchemes); err != nil {
@@ -441,6 +446,110 @@ func convertHeader(h *options.Header, examples map[string]*Example) (*Header, er
 		}},
 		Examples: named,
 	}, nil
+}
+
+// convertComponentLinks converts the reusable links of a document-level
+// Components annotation. Each entry is checked like a response link and
+// can't be a reference itself.
+func convertComponentLinks(links map[string]*options.Link) (map[string]*Link, error) {
+	if len(links) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]*Link, len(links))
+	// Iterate in sorted order so that error messages are deterministic.
+	for _, name := range slices.Sorted(maps.Keys(links)) {
+		label := fmt.Sprintf("links[%q]", name)
+		if !componentNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("%s: name may only contain letters, digits, \".\", \"-\" and \"_\"", label)
+		}
+		l := links[name]
+		if l.GetRef() != "" {
+			return nil, fmt.Errorf("%s: ref is not allowed on a component link", label)
+		}
+		v, err := convertLink(label, l)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = v
+	}
+	return out, nil
+}
+
+// convertResponseLinks converts the links of a response annotation. A link
+// either sets ref, naming an entry of `components`, or describes the link
+// inline. `label` prefixes error messages, for example `responses["200"]`.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#responseLinks
+func convertResponseLinks(label string, links map[string]*options.Link, components map[string]*Link) (map[string]*LinkRef, error) {
+	if len(links) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]*LinkRef, len(links))
+	// Iterate in sorted order so that error messages are deterministic.
+	for _, name := range slices.Sorted(maps.Keys(links)) {
+		llabel := fmt.Sprintf("%s.links[%q]", label, name)
+		if !componentNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("%s: name may only contain letters, digits, \".\", \"-\" and \"_\"", llabel)
+		}
+		l := links[name]
+		if ref := l.GetRef(); ref != "" {
+			if linkSetsInlineFields(l) {
+				return nil, fmt.Errorf("%s: ref %q can't be combined with other fields", llabel, ref)
+			}
+			if components[ref] == nil {
+				return nil, fmt.Errorf("%s: references undeclared component link %q; add it to openapiv3_document.components.links", llabel, ref)
+			}
+			out[name] = &LinkRef{Ref: "#/components/links/" + ref}
+			continue
+		}
+		v, err := convertLink(llabel, l)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = &LinkRef{Value: v}
+	}
+	return out, nil
+}
+
+// linkSetsInlineFields reports whether l sets any field besides ref.
+func linkSetsInlineFields(l *options.Link) bool {
+	return l.GetOperationId() != "" || len(l.GetParameters()) > 0 || l.GetRequestBody() != "" || l.GetDescription() != ""
+}
+
+// convertLink converts a single inline link. operation_id is required; the
+// generator only describes operations by operationId, so a link can't
+// point at an operation in another document.
+func convertLink(label string, l *options.Link) (*Link, error) {
+	if l.GetOperationId() == "" {
+		return nil, fmt.Errorf("%s: operation_id is required", label)
+	}
+	if _, ok := l.GetParameters()[""]; ok {
+		return nil, fmt.Errorf("%s.parameters: parameter name is empty", label)
+	}
+	return &Link{
+		OperationID: l.GetOperationId(),
+		Parameters:  maps.Clone(l.GetParameters()),
+		RequestBody: l.GetRequestBody(),
+		Description: l.GetDescription(),
+	}, nil
+}
+
+// checkLinkTargets checks that every link, inline or under components,
+// points at an operation of the document. `targets` are the inline response
+// links recorded while building, `opIDs` the operationIds of the document.
+func checkLinkTargets(doc *Document, targets []linkTarget, opIDs map[string]string) error {
+	for _, name := range slices.Sorted(maps.Keys(doc.Components.Links)) {
+		targets = append(targets, linkTarget{
+			label:       fmt.Sprintf("openapiv3 document components: links[%q]", name),
+			operationID: doc.Components.Links[name].OperationID,
+		})
+	}
+	for _, t := range targets {
+		if _, ok := opIDs[t.operationID]; !ok {
+			return fmt.Errorf("%s: operation_id %q doesn't name an operation of this document", t.label, t.operationID)
+		}
+	}
+	return nil
 }
 
 // convertSecuritySchemes converts the security schemes of a document-level

@@ -291,6 +291,30 @@ func (p *PathItem) SetOperation(method string, op *Operation) {
 	}
 }
 
+// Operation returns the operation in the slot for the given HTTP method,
+// or nil if the slot is empty.
+func (p *PathItem) Operation(method string) *Operation {
+	switch method {
+	case http.MethodGet:
+		return p.Get
+	case http.MethodPut:
+		return p.Put
+	case http.MethodPost:
+		return p.Post
+	case http.MethodDelete:
+		return p.Delete
+	case http.MethodOptions:
+		return p.Options
+	case http.MethodHead:
+		return p.Head
+	case http.MethodPatch:
+		return p.Patch
+	case http.MethodTrace:
+		return p.Trace
+	}
+	return nil
+}
+
 // isPathItemMethod reports whether a PathItem has an operation slot for the
 // given HTTP method. OpenAPI 3.1 cannot describe any other method, such as a
 // custom HttpRule kind like "REPORT".
@@ -311,17 +335,18 @@ func isPathItemMethod(method string) bool {
 //
 // Spec: https://spec.openapis.org/oas/v3.1.0#operation-object
 type Operation struct {
-	Tags         []string              `json:"tags,omitempty"`
-	Summary      string                `json:"summary,omitempty"`
-	Description  string                `json:"description,omitempty"`
-	ExternalDocs *ExternalDocs         `json:"externalDocs,omitempty"`
-	OperationID  string                `json:"operationId,omitempty"`
-	Parameters   []*ParameterRef       `json:"parameters,omitempty"`
-	RequestBody  *RequestBodyRef       `json:"requestBody,omitempty"`
-	Responses    *Responses            `json:"responses,omitempty"`
-	Deprecated   bool                  `json:"deprecated,omitempty"`
-	Security     []SecurityRequirement `json:"security,omitempty"`
-	Servers      []*Server             `json:"servers,omitempty"`
+	Tags         []string                `json:"tags,omitempty"`
+	Summary      string                  `json:"summary,omitempty"`
+	Description  string                  `json:"description,omitempty"`
+	ExternalDocs *ExternalDocs           `json:"externalDocs,omitempty"`
+	OperationID  string                  `json:"operationId,omitempty"`
+	Parameters   []*ParameterRef         `json:"parameters,omitempty"`
+	RequestBody  *RequestBodyRef         `json:"requestBody,omitempty"`
+	Responses    *Responses              `json:"responses,omitempty"`
+	Callbacks    map[string]*CallbackRef `json:"callbacks,omitempty"`
+	Deprecated   bool                    `json:"deprecated,omitempty"`
+	Security     []SecurityRequirement   `json:"security,omitempty"`
+	Servers      []*Server               `json:"servers,omitempty"`
 
 	// Extensions holds "x-*" specification extensions set via the
 	// openapiv3_operation annotation. Rendered inline by MarshalJSON.
@@ -498,6 +523,7 @@ type Response struct {
 	Description string                `json:"description"`
 	Headers     map[string]*HeaderRef `json:"headers,omitempty"`
 	Content     map[string]*MediaType `json:"content,omitempty"`
+	Links       map[string]*LinkRef   `json:"links,omitempty"`
 }
 
 // NewResponse constructs a Response with the required description set.
@@ -531,6 +557,36 @@ func (r *ResponseRef) MarshalJSON() ([]byte, error) {
 		return json.Marshal(map[string]string{"$ref": r.Ref})
 	}
 	return json.Marshal(r.Value)
+}
+
+// Link describes an operation a client can call next using values from a
+// response.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#link-object
+type Link struct {
+	OperationID string            `json:"operationId,omitempty"`
+	Parameters  map[string]string `json:"parameters,omitempty"`
+	RequestBody string            `json:"requestBody,omitempty"`
+	Description string            `json:"description,omitempty"`
+}
+
+// LinkRef is either an inline Link or a $ref to a component link.
+//
+// Spec (reference form): https://spec.openapis.org/oas/v3.1.0#reference-object
+type LinkRef struct {
+	Ref   string
+	Value *Link
+}
+
+// MarshalJSON dispatches between $ref and inline value.
+func (l *LinkRef) MarshalJSON() ([]byte, error) {
+	if l == nil {
+		return []byte("null"), nil
+	}
+	if l.Ref != "" {
+		return json.Marshal(map[string]string{"$ref": l.Ref})
+	}
+	return json.Marshal(l.Value)
 }
 
 // Header is a response header description (a Parameter without name/in).
@@ -703,9 +759,35 @@ func NewSchemaRef(name string) *SchemaOrRef {
 	return &SchemaOrRef{Ref: "#/components/schemas/" + name}
 }
 
+// Callback maps the runtime expression of each callback URL to the path
+// item describing the requests sent to it.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#callback-object
+type Callback map[string]*PathItem
+
+// CallbackRef is either an inline Callback or a $ref to a component
+// callback.
+//
+// Spec (reference form): https://spec.openapis.org/oas/v3.1.0#reference-object
+type CallbackRef struct {
+	Ref   string
+	Value Callback
+}
+
+// MarshalJSON dispatches between $ref and inline value.
+func (c *CallbackRef) MarshalJSON() ([]byte, error) {
+	if c == nil {
+		return []byte("null"), nil
+	}
+	if c.Ref != "" {
+		return json.Marshal(map[string]string{"$ref": c.Ref})
+	}
+	return json.Marshal(c.Value)
+}
+
 // Components is the components/* section. Schemas are built from the proto
-// types; responses, parameters, examples, headers and security schemes come from the
-// document annotation.
+// types; responses, parameters, examples, request bodies, headers, security
+// schemes, links and callbacks come from the document annotation.
 //
 // Spec: https://spec.openapis.org/oas/v3.1.0#components-object
 type Components struct {
@@ -716,11 +798,13 @@ type Components struct {
 	RequestBodies   map[string]*RequestBody    `json:"-"`
 	Headers         map[string]*Header         `json:"-"`
 	SecuritySchemes map[string]*SecurityScheme `json:"-"`
+	Links           map[string]*Link           `json:"-"`
+	Callbacks       map[string]Callback        `json:"-"`
 }
 
 // Empty reports whether the components section has no content to emit.
 func (c *Components) Empty() bool {
-	return c == nil || (len(c.Schemas) == 0 && len(c.Responses) == 0 && len(c.Parameters) == 0 && len(c.Examples) == 0 && len(c.RequestBodies) == 0 && len(c.Headers) == 0 && len(c.SecuritySchemes) == 0)
+	return c == nil || (len(c.Schemas) == 0 && len(c.Responses) == 0 && len(c.Parameters) == 0 && len(c.Examples) == 0 && len(c.RequestBodies) == 0 && len(c.Headers) == 0 && len(c.SecuritySchemes) == 0 && len(c.Links) == 0 && len(c.Callbacks) == 0)
 }
 
 // MarshalJSON emits components sub-maps with keys in lexicographic order so
@@ -751,6 +835,12 @@ func (c *Components) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	if err := writeSortedKeys(&buf, &first, "securitySchemes", c.SecuritySchemes); err != nil {
+		return nil, err
+	}
+	if err := writeSortedKeys(&buf, &first, "links", c.Links); err != nil {
+		return nil, err
+	}
+	if err := writeSortedKeys(&buf, &first, "callbacks", c.Callbacks); err != nil {
 		return nil, err
 	}
 	buf.WriteByte('}')

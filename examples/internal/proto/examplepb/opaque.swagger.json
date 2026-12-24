@@ -403,6 +403,20 @@
             "type": "string"
           },
           {
+            "name": "order.billingAddress.addressType",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "OPAQUE_ADDRESS_TYPE_UNSPECIFIED",
+              "OPAQUE_ADDRESS_TYPE_RESIDENTIAL",
+              "OPAQUE_ADDRESS_TYPE_BUSINESS",
+              "OPAQUE_ADDRESS_TYPE_SHIPPING",
+              "OPAQUE_ADDRESS_TYPE_BILLING"
+            ],
+            "default": "OPAQUE_ADDRESS_TYPE_UNSPECIFIED"
+          },
+          {
             "name": "order.billingAddress.isDefault",
             "in": "query",
             "required": false,

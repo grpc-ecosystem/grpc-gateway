@@ -16,9 +16,14 @@ import (
 	openapi_options "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options"
 	"go.yaml.in/yaml/v4"
 
+	"google.golang.org/genproto/googleapis/api/httpbody"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
@@ -3399,4 +3404,177 @@ func TestDeprecateFieldsAndMethods(t *testing.T) {
 			t.Error("expected TestMethod NOT to be marked as deprecated in non-deprecated file")
 		}
 	})
+}
+
+func TestGenerateServerStreamingResultSchema(t *testing.T) {
+	t.Parallel()
+
+	const in = `
+	file_to_generate: "x/a.proto"
+	proto_file: {
+		name: "x/a.proto"
+		package: "x"
+		dependency: "google/protobuf/empty.proto"
+		dependency: "google/protobuf/timestamp.proto"
+		message_type: {
+			name: "Names"
+			field: {
+				name: "names"
+				number: 1
+				label: LABEL_REPEATED
+				type: TYPE_STRING
+				json_name: "names"
+			}
+		}
+		service: {
+			name: "A"
+			method: {
+				name: "Times"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".google.protobuf.Timestamp"
+				server_streaming: true
+				options: {
+					[google.api.http]: {
+						get: "/times"
+					}
+				}
+			}
+			method: {
+				name: "Pings"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".google.protobuf.Empty"
+				server_streaming: true
+				options: {
+					[google.api.http]: {
+						get: "/pings"
+					}
+				}
+			}
+			method: {
+				name: "ListNames"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".x.Names"
+				server_streaming: true
+				options: {
+					[google.api.http]: {
+						get: "/names"
+						response_body: "names"
+					}
+				}
+			}
+		}
+		options: {
+			go_package: "github.com/example/x"
+		}
+	}`
+
+	var req pluginpb.CodeGeneratorRequest
+	if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+		t.Fatalf("failed to unmarshal input: %s", err)
+	}
+	req.ProtoFile = append([]*descriptorpb.FileDescriptorProto{
+		protodesc.ToFileDescriptorProto(emptypb.File_google_protobuf_empty_proto),
+		protodesc.ToFileDescriptorProto(timestamppb.File_google_protobuf_timestamp_proto),
+	}, req.ProtoFile...)
+	resp := requireGenerate(t, &req, genopenapi.FormatJSON, false, false, false)
+
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Schema map[string]any
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+		t.Fatalf("failed to parse output: %s", err)
+	}
+
+	for path, wantResult := range map[string]map[string]any{
+		"/times": {"type": "string", "format": "date-time"},
+		"/pings": {"type": "object", "properties": map[string]any{}},
+		"/names": {"type": "array", "items": map[string]any{"type": "string"}},
+	} {
+		schema := doc.Paths[path]["get"].Responses["200"].Schema
+		properties, _ := schema["properties"].(map[string]any)
+		if diff := cmp.Diff(wantResult, properties["result"]); diff != "" {
+			t.Errorf("%s: result schema mismatch (-want +got):\n%s", path, diff)
+		}
+		for _, key := range []string{"format", "items"} {
+			if v, ok := schema[key]; ok {
+				t.Errorf("%s: stream result object has %s %v, want none", path, key, v)
+			}
+		}
+	}
+}
+
+// TestGenerateHttpBodyResponse checks that a unary method returning
+// google.api.HttpBody is described like a streaming one: the runtime writes
+// the data field as the raw response body, not as a JSON object.
+func TestGenerateHttpBodyResponse(t *testing.T) {
+	t.Parallel()
+
+	const in = `
+	file_to_generate: "files.proto"
+	proto_file: {
+		name: "files.proto"
+		package: "example"
+		dependency: "google/api/httpbody.proto"
+		dependency: "google/protobuf/empty.proto"
+		service: {
+			name: "FileService"
+			method: {
+				name: "GetFile"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".google.api.HttpBody"
+				options: {
+					[google.api.http]: {
+						get: "/file"
+					}
+				}
+			}
+			method: {
+				name: "StreamFile"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".google.api.HttpBody"
+				server_streaming: true
+				options: {
+					[google.api.http]: {
+						get: "/file:stream"
+					}
+				}
+			}
+		}
+		options: {
+			go_package: "github.com/example/x"
+		}
+	}`
+
+	var req pluginpb.CodeGeneratorRequest
+	if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+		t.Fatalf("failed to unmarshal input: %s", err)
+	}
+	req.ProtoFile = append([]*descriptorpb.FileDescriptorProto{
+		protodesc.ToFileDescriptorProto(anypb.File_google_protobuf_any_proto),
+		protodesc.ToFileDescriptorProto(emptypb.File_google_protobuf_empty_proto),
+		protodesc.ToFileDescriptorProto(httpbody.File_google_api_httpbody_proto),
+	}, req.ProtoFile...)
+	resp := requireGenerate(t, &req, genopenapi.FormatJSON, false, false, false)
+
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Schema map[string]any
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+		t.Fatalf("failed to parse output: %s", err)
+	}
+
+	for _, path := range []string{"/file", "/file:stream"} {
+		schema := doc.Paths[path]["get"].Responses["200"].Schema
+		if schema["type"] != "string" || schema["format"] != "binary" || schema["$ref"] != nil {
+			t.Errorf("%s: got response schema %v, want a binary string", path, schema)
+		}
+	}
 }

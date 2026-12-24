@@ -20,6 +20,11 @@
 //     merge.
 //   - `paths` and `webhooks` are unioned in input order; key collisions
 //     with non-identical values are an error.
+//   - Templated paths that differ only in their parameter names (e.g.
+//     `/v1/things/{id}` and `/v1/things/{thing.id}`) are the same path to
+//     OpenAPI. They are an error unless one input declares all of them.
+//   - `operationId` must be unique across the operations of `paths` and
+//     `webhooks`; two operations with the same id are an error.
 //   - `components/*` sub-maps are unioned with sorted-key output;
 //     same-named entries with non-identical values are an error.
 //   - `tags` are deduplicated by `name`; same-named entries with
@@ -34,6 +39,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 )
 
 // Input is a single OpenAPI 3.1 JSON document to merge.
@@ -244,6 +250,9 @@ func parse(in Input) (*document, error) {
 	if _, err := dec.Token(); err != nil {
 		return nil, fmt.Errorf("%s: %w", in.Name, err)
 	}
+	if len(bytes.TrimLeft(in.Data[dec.InputOffset():], " \t\r\n")) != 0 {
+		return nil, fmt.Errorf("%s: unexpected trailing data after OpenAPI document", in.Name)
+	}
 	if d.OpenAPI == "" {
 		return nil, fmt.Errorf("%s: missing required field \"openapi\"", in.Name)
 	}
@@ -269,6 +278,7 @@ func mergeAll(docs []*document) (*document, error) {
 		extras:       newOrderedObject(),
 	}
 	seenTags := map[string]json.RawMessage{}
+	seenOpIDs := map[string]string{}
 
 	for _, d := range docs {
 		if d.OpenAPI != out.OpenAPI {
@@ -278,10 +288,10 @@ func mergeAll(docs []*document) (*document, error) {
 		// info/servers/externalDocs and unknown top-level keys are first-wins,
 		// silently. The first input's value is already in `out`; nothing to
 		// do for later inputs.
-		if err := mergeOrdered("paths", out.Paths, d.Paths, d.name); err != nil {
+		if err := mergeOrdered("paths", out.Paths, d.Paths, d.name, seenOpIDs); err != nil {
 			return nil, err
 		}
-		if err := mergeOrdered("webhooks", out.Webhooks, d.Webhooks, d.name); err != nil {
+		if err := mergeOrdered("webhooks", out.Webhooks, d.Webhooks, d.name, seenOpIDs); err != nil {
 			return nil, err
 		}
 		if err := mergeComponents(out.Components, d.Components, d.name); err != nil {
@@ -295,12 +305,16 @@ func mergeAll(docs []*document) (*document, error) {
 		}
 		mergeExtras(out.extras, d.extras)
 	}
+	if err := checkPathShapes(docs); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
 // mergeOrdered appends entries from src into dst, rejecting key collisions
-// whose values differ canonically.
-func mergeOrdered(field string, dst, src *orderedObject, srcName string) error {
+// whose values differ canonically. The entries are path items, and the
+// operationIds of the ones added are recorded in seenOpIDs.
+func mergeOrdered(field string, dst, src *orderedObject, srcName string, seenOpIDs map[string]string) error {
 	for _, k := range src.keys {
 		v := src.vals[k]
 		if existing, ok := dst.get(k); ok {
@@ -313,7 +327,124 @@ func mergeOrdered(field string, dst, src *orderedObject, srcName string) error {
 			}
 			continue
 		}
+		if err := recordOperationIDs(seenOpIDs, field, k, v, srcName); err != nil {
+			return err
+		}
 		dst.set(k, v)
+	}
+	return nil
+}
+
+// templateParamPattern matches one parameter of an OpenAPI URL template.
+var templateParamPattern = regexp.MustCompile(`\{[^}]*\}`)
+
+// pathShape strips the parameter names from an OpenAPI URL template.
+// OpenAPI treats templates of the same shape as the same path, so
+// /v1/things/{id} and /v1/things/{thing.id} must not both appear in a
+// document.
+func pathShape(urlPath string) string {
+	return templateParamPattern.ReplaceAllString(urlPath, "{}")
+}
+
+// checkPathShapes rejects paths of the same shape (see pathShape) unless
+// one input declares all of them. protoc-gen-openapiv3 shares one template
+// between such bindings in a file where it can, and keeps a second one only
+// when the method is already taken on the first, so a group that one input
+// declares is left alone. Only the inputs' own keys are compared, so the
+// result does not depend on the order of the inputs.
+func checkPathShapes(docs []*document) error {
+	type shapeGroup struct {
+		// paths are the distinct paths of the shape, in input order.
+		paths []string
+		// from maps each path to the first input that declares it.
+		from map[string]*document
+	}
+	groups := map[string]*shapeGroup{}
+	var shapes []string
+	for _, d := range docs {
+		for _, k := range d.Paths.keys {
+			shape := pathShape(k)
+			g, ok := groups[shape]
+			if !ok {
+				g = &shapeGroup{from: map[string]*document{}}
+				groups[shape] = g
+				shapes = append(shapes, shape)
+			}
+			if _, ok := g.from[k]; !ok {
+				g.paths = append(g.paths, k)
+				g.from[k] = d
+			}
+		}
+	}
+	for _, shape := range shapes {
+		g := groups[shape]
+		if len(g.paths) < 2 || declaresAll(docs, g.paths) {
+			continue
+		}
+		// No input declares every path of the group, so the input that
+		// declares the first one lacks another.
+		first, owner := g.paths[0], g.from[g.paths[0]]
+		for _, p := range g.paths[1:] {
+			if _, ok := owner.Paths.get(p); !ok {
+				return fmt.Errorf("paths.%q: %s declares the same path as paths.%q in %s; templated paths that differ only in parameter names are identical in OpenAPI",
+					p, g.from[p].name, first, owner.name)
+			}
+		}
+	}
+	return nil
+}
+
+// declaresAll reports whether one of docs declares every path in paths.
+func declaresAll(docs []*document, paths []string) bool {
+	for _, d := range docs {
+		all := true
+		for _, p := range paths {
+			if _, ok := d.Paths.get(p); !ok {
+				all = false
+				break
+			}
+		}
+		if all {
+			return true
+		}
+	}
+	return false
+}
+
+// pathItemMethods are the fields of an OpenAPI 3.1 Path Item that hold an
+// Operation.
+var pathItemMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+
+// recordOperationIDs adds the operationIds of the path item at field.key to
+// seen, which maps each id to the operation that declared it. OpenAPI
+// requires an operationId to be unique among all operations of a document,
+// but protoc-gen-openapiv3 can only enforce that within one input: services
+// of the same name in two packages both get "<Service>_<Method>". An id that
+// is already in seen is an error.
+func recordOperationIDs(seen map[string]string, field, key string, item json.RawMessage, srcName string) error {
+	var ops map[string]json.RawMessage
+	if err := json.Unmarshal(item, &ops); err != nil {
+		return fmt.Errorf("%s.%q: %w", field, key, err)
+	}
+	for _, method := range pathItemMethods {
+		raw, ok := ops[method]
+		if !ok {
+			continue
+		}
+		var op struct {
+			OperationID string `json:"operationId"`
+		}
+		if err := json.Unmarshal(raw, &op); err != nil {
+			return fmt.Errorf("%s.%q.%s: %w", field, key, method, err)
+		}
+		if op.OperationID == "" {
+			continue
+		}
+		where := fmt.Sprintf("%s %s.%q in %s", method, field, key, srcName)
+		if prev, dup := seen[op.OperationID]; dup {
+			return fmt.Errorf("operationId %q: used by both %s and %s", op.OperationID, prev, where)
+		}
+		seen[op.OperationID] = where
 	}
 	return nil
 }

@@ -66,30 +66,24 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 			return
 		}
 
+		var body any = respRw
+		if rb, ok := respRw.(responseBody); ok {
+			body = rb.XXX_ResponseBody()
+		}
+
 		if !wroteHeader {
-			var contentType string
-			if sct, ok := marshaler.(StreamContentType); ok {
-				contentType = sct.StreamContentType(respRw)
-			} else {
-				contentType = marshaler.ContentType(respRw)
-			}
-			w.Header().Set("Content-Type", contentType)
+			w.Header().Set("Content-Type", streamContentType(marshaler, body))
 		}
 
 		var buf []byte
-		httpBody, isHTTPBody := respRw.(*httpbody.HttpBody)
+		httpBody, isHTTPBody := body.(*httpbody.HttpBody)
 		switch {
 		case respRw == nil:
 			buf, err = marshaler.Marshal(errorChunk(status.New(codes.Internal, "empty response")))
 		case isHTTPBody:
 			buf = httpBody.GetData()
 		default:
-			result := map[string]interface{}{"result": respRw}
-			if rb, ok := respRw.(responseBody); ok {
-				result["result"] = rb.XXX_ResponseBody()
-			}
-
-			buf, err = marshaler.Marshal(result)
+			buf, err = marshaler.Marshal(map[string]interface{}{"result": body})
 		}
 
 		if err != nil {
@@ -110,7 +104,7 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 		if err != nil {
 			if errors.Is(err, http.ErrNotSupported) {
 				grpclog.Errorf("Flush not supported in %T", w)
-				http.Error(w, "unexpected type of web server", http.StatusInternalServerError)
+				handleForwardResponseStreamError(ctx, wroteHeader, marshaler, w, req, mux, status.Error(codes.Internal, "unexpected type of web server"), delimiter)
 				return
 			}
 			grpclog.Errorf("Failed to flush response to client: %v", err)
@@ -229,11 +223,30 @@ func ForwardResponseMessage(ctx context.Context, mux *ServeMux, marshaler Marsha
 }
 
 func requestAcceptsTrailers(req *http.Request) bool {
-	// "Te", not "TE": Header.Get canonicalises the key it is given, and a key that is already
-	// canonical is returned as is, while any other spelling costs an allocated copy on every
-	// call. This one runs once per response.
-	te := req.Header.Get("Te")
-	return strings.Contains(strings.ToLower(te), "trailers")
+	// RFC 9110 section 10.1.4: "trailers" must be a complete TE list member.
+	// A transfer coding's quoted parameters can themselves contain commas.
+	for _, value := range req.Header.Values("Te") {
+		start := 0
+		quoted := false
+		for i := 0; i <= len(value); i++ {
+			if i == len(value) || (value[i] == ',' && !quoted) {
+				if strings.EqualFold(textproto.TrimString(value[start:i]), "trailers") {
+					return true
+				}
+				start = i + 1
+				continue
+			}
+			switch value[i] {
+			case '"':
+				quoted = !quoted
+			case '\\':
+				if quoted {
+					i++ // Skip the escaped byte.
+				}
+			}
+		}
+	}
+	return false
 }
 
 func handleForwardResponseOptions(ctx context.Context, w http.ResponseWriter, resp proto.Message, opts []func(context.Context, http.ResponseWriter, proto.Message) error) error {
@@ -248,14 +261,21 @@ func handleForwardResponseOptions(ctx context.Context, w http.ResponseWriter, re
 	return nil
 }
 
+func streamContentType(marshaler Marshaler, v any) string {
+	if sct, ok := marshaler.(StreamContentType); ok {
+		return sct.StreamContentType(v)
+	}
+	return marshaler.ContentType(v)
+}
+
 func handleForwardResponseStreamError(ctx context.Context, wroteHeader bool, marshaler Marshaler, w http.ResponseWriter, req *http.Request, mux *ServeMux, err error, delimiter []byte) {
 	st := mux.streamErrorHandler(ctx, err)
 	msg := errorChunk(st)
 	if !wroteHeader {
-		w.Header().Set("Content-Type", marshaler.ContentType(msg))
+		w.Header().Set("Content-Type", streamContentType(marshaler, msg))
 		w.WriteHeader(HTTPStatusFromCode(st.Code()))
 	}
-	buf, err := marshaler.Marshal(msg)
+	buf, err := marshalStreamError(marshaler, st)
 	if err != nil {
 		grpclog.Errorf("Failed to marshal an error: %v", err)
 		return
@@ -268,6 +288,16 @@ func handleForwardResponseStreamError(ctx context.Context, wroteHeader bool, mar
 		grpclog.Errorf("Failed to send delimiter chunk: %v", err)
 		return
 	}
+}
+
+// marshalStreamError marshals the error chunk of st, without its details if they cannot be marshalled.
+func marshalStreamError(marshaler Marshaler, st *status.Status) ([]byte, error) {
+	buf, err := marshaler.Marshal(errorChunk(st))
+	if err == nil {
+		return buf, nil
+	}
+	grpclog.Errorf("Failed to marshal error %q: %v", st, err)
+	return marshaler.Marshal(errorChunk(status.New(st.Code(), st.Message())))
 }
 
 func errorChunk(st *status.Status) map[string]proto.Message {

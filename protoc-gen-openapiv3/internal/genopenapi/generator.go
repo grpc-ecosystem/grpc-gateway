@@ -52,8 +52,9 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 	}
 	b := newSchemaBuilder(reg, doc)
 	if hasDoc {
-		// Component responses and request bodies name proto messages, so they're built once the
+		// Component responses, request bodies and callbacks name proto messages, so they're built once the
 		// schema builder exists and before any operation can reference them.
+		b.linkScope = "openapiv3 document components"
 		responses, err := buildComponentResponses(b, d.GetComponents().GetResponses())
 		if err != nil {
 			return nil, false, fmt.Errorf("openapiv3 document components: %w", err)
@@ -64,6 +65,13 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 			return nil, false, fmt.Errorf("openapiv3 document components: %w", err)
 		}
 		doc.Components.RequestBodies = bodies
+		// Callbacks last: their requests can reference component
+		// responses and request bodies.
+		callbacks, err := buildComponentCallbacks(b, d.GetComponents().GetCallbacks())
+		if err != nil {
+			return nil, false, fmt.Errorf("openapiv3 document components: %w", err)
+		}
+		doc.Components.Callbacks = callbacks
 	}
 
 	// Prime seenTags with any document-level annotation tags so a service's
@@ -82,6 +90,11 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 	// two annotations (or an annotation colliding with a default) chose
 	// the same id.
 	seenOpIDs := make(map[string]string)
+
+	// Maps the shape of each emitted URL template (see pathShape) to the
+	// template itself, so bindings that differ only in parameter names
+	// share one path item.
+	pathsByShape := make(map[string]string)
 
 	// Collected as we go so we can validate against the final tag set
 	// after service iteration completes (services may add their default
@@ -120,6 +133,16 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 					continue
 				}
 				urlPath, pathParams := convertPathTemplate(binding.PathTmpl.Template)
+				shape := pathShape(urlPath)
+				if shared, ok := pathsByShape[shape]; ok && shared != urlPath {
+					// Reuse the existing template's parameter names. A
+					// binding whose method is already taken there keeps
+					// its own template rather than replacing the other
+					// operation.
+					if item, _ := doc.Paths.Get(shared); item.Operation(binding.HTTPMethod) == nil {
+						urlPath, pathParams = shared, renameToTemplate(shared, pathParams)
+					}
+				}
 				op, err := buildOperation(b, svc, tag.Name, method, binding, i, pathParams)
 				if err != nil {
 					return nil, false, err
@@ -140,6 +163,9 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 				if !ok {
 					item = &PathItem{}
 					doc.Paths.Set(urlPath, item)
+					if _, seen := pathsByShape[shape]; !seen {
+						pathsByShape[shape] = urlPath
+					}
 				}
 				item.SetOperation(binding.HTTPMethod, op)
 				hasEmittedOperation = true
@@ -164,6 +190,10 @@ func generateFile(reg *descriptor.Registry, file *descriptor.File) (*Document, b
 			return nil, false, fmt.Errorf("openapiv3: operation %q references undeclared tag %q; add it to openapiv3_document.tags",
 				ref.operationID, ref.tag)
 		}
+	}
+
+	if err := checkLinkTargets(doc, b.linkTargets, seenOpIDs); err != nil {
+		return nil, false, err
 	}
 
 	if doc.Paths.Len() == 0 {

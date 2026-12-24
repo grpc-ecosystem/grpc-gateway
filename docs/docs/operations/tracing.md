@@ -63,6 +63,7 @@ trace.ApplyConfig(trace.Config{DefaultSampler: trace.AlwaysSample()})
 
 ```go
 conn, err := grpc.NewClient(
+    "localhost:9090",
     // Other options goes here.
     // Add ocgrpc.ClientHandler for tracing the grpc client calls.
     grpc.WithStatsHandler(&ocgrpc.ClientHandler{}),
@@ -81,7 +82,6 @@ openCensusHandler := &ochttp.Handler{
 gwServer := &http.Server{
     Addr: "0.0.0.0:10000",
     Handler: openCensusHandler,
-    }),
 }
 ```
 

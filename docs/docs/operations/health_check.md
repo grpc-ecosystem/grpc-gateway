@@ -41,7 +41,18 @@ func (s *serviceServer) Watch(in *health.HealthCheckRequest, _ health.Health_Wat
 
 To automatically register a `/healthz` endpoint in your `ServeMux` you can use
 the `ServeMuxOption` `WithHealthzEndpoint`
-which takes in a connection to your registered gRPC server.
+which takes in a health client for the connection to your registered gRPC server:
+
+```go
+conn, err := grpc.NewClient("localhost:9090", grpc.WithTransportCredentials(insecure.NewCredentials()))
+if err != nil {
+	return err
+}
+
+mux := runtime.NewServeMux(
+	runtime.WithHealthzEndpoint(grpc_health_v1.NewHealthClient(conn)),
+)
+```
 
 This endpoint will forward a request to the `Check` method described above to really check the health of the
 whole system, not only the gateway itself. If your server doesn't implement the health checking protocol each request
@@ -56,5 +67,5 @@ query parameter. This will then be added to the `health.HealthCheckRequest` in t
 write your own logic to handle that in the health checking methods.
 
 Analogously, to register an `{/endpoint/path}` endpoint in your `ServeMux` with a user-defined endpoint path, you can use
-the `ServeMuxOption` `WithHealthEndpointAt`, which accepts a connection to your registered gRPC server
+the `ServeMuxOption` `WithHealthEndpointAt`, which accepts the same health client
 together with a custom `endpointPath string` parameter.

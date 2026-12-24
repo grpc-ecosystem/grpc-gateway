@@ -210,16 +210,59 @@ func TestJSONPbMarshalNonFiniteFloatNonProto(t *testing.T) {
 	}
 }
 
+func TestJSONPbMarshalBytesInCollections(t *testing.T) {
+	for _, emit := range []bool{false, true} {
+		m := runtime.JSONPb{MarshalOptions: protojson.MarshalOptions{EmitUnpopulated: emit}}
+		list := [][]byte{nil, {}, {1}}
+		fields := map[string][]byte{"a": nil, "b": {}, "c": {1}}
+		for _, tc := range []struct {
+			in   any
+			want string
+		}{
+			{list, `["","","AQ=="]`},
+			{fields, `{"a":"","b":"","c":"AQ=="}`},
+			{map[int32][]byte{1: nil}, `{"1":""}`},
+			{[]byte(nil), ""},
+		} {
+			got, err := m.Marshal(tc.in)
+			if err != nil || string(got) != tc.want {
+				t.Errorf("EmitUnpopulated=%v: Marshal(%#v) = %q, %v; want %q", emit, tc.in, got, err, tc.want)
+			}
+		}
+		if list[0] != nil || fields["a"] != nil {
+			t.Error("Marshal modified its input")
+		}
+	}
+}
+
+func TestJSONPbMarshalStreamBytes(t *testing.T) {
+	// ForwardResponseStream wraps response_body in a result object.
+	m := &runtime.JSONPb{}
+	for _, tc := range []struct {
+		body any
+		want string
+	}{
+		{[]byte(nil), `{"result":null}`},
+		{[][]byte{nil}, `{"result":[""]}`},
+		{map[string][]byte{"a": nil}, `{"result":{"a":""}}`},
+	} {
+		got, err := m.Marshal(map[string]any{"result": tc.body})
+		if err != nil || string(got) != tc.want {
+			t.Errorf("Marshal stream chunk (%T) = %q, %v; want %q", tc.body, got, err, tc.want)
+		}
+	}
+}
+
 func TestJSONPbMarshalNilBytes(t *testing.T) {
 	// A response_body naming an unset bytes field hands marshalNonProtoField a
 	// nil []byte. It must be written neither as an empty list (with
-	// EmitUnpopulated) nor as null: nothing is written instead.
-	for _, emit := range []bool{false, true} {
-		m := runtime.JSONPb{
-			MarshalOptions: protojson.MarshalOptions{EmitUnpopulated: emit},
-		}
+	// EmitUnpopulated) nor as null: nothing is written instead, also with Indent.
+	for _, opts := range []protojson.MarshalOptions{
+		{}, {EmitUnpopulated: true}, {Indent: "  "}, {EmitUnpopulated: true, Indent: "  "},
+	} {
+		m := runtime.JSONPb{MarshalOptions: opts}
 		wantList := `null`
-		if emit {
+		if opts.EmitUnpopulated {
 			wantList = `[]`
 		}
 		for _, spec := range []struct {
@@ -231,11 +274,11 @@ func TestJSONPbMarshalNilBytes(t *testing.T) {
 		} {
 			buf, err := m.Marshal(spec.data)
 			if err != nil {
-				t.Errorf("EmitUnpopulated=%v: m.Marshal(%#v) failed with %v; want success", emit, spec.data, err)
+				t.Errorf("EmitUnpopulated=%v Indent=%q: m.Marshal(%#v) failed with %v; want success", opts.EmitUnpopulated, opts.Indent, spec.data, err)
 				continue
 			}
 			if got := string(buf); got != spec.want {
-				t.Errorf("EmitUnpopulated=%v: m.Marshal(%#v) = %q; want %q", emit, spec.data, got, spec.want)
+				t.Errorf("EmitUnpopulated=%v Indent=%q: m.Marshal(%#v) = %q; want %q", opts.EmitUnpopulated, opts.Indent, spec.data, got, spec.want)
 			}
 		}
 	}
@@ -765,6 +808,20 @@ var (
 			data: (*examplepb.NumericEnum)(proto.Int32(int32(examplepb.NumericEnum_ONE))),
 			json: `"ONE"`,
 		},
+		// Like protojson, a value of an open enum that has no name is written
+		// as its number.
+		{
+			data: examplepb.NumericEnum(5),
+			json: `5`,
+		},
+		{
+			data: []examplepb.NumericEnum{examplepb.NumericEnum_ONE, 5},
+			json: `["ONE",5]`,
+		},
+		{
+			data: map[string]examplepb.NumericEnum{"foo": 5},
+			json: `{"foo":5}`,
+		},
 
 		{
 			data: map[string]int32{
@@ -1134,6 +1191,33 @@ func TestJSONPbMarshalResponseBodies(t *testing.T) {
 	}
 }
 
+func TestJSONPbMarshalNullValue(t *testing.T) {
+	const null = structpb.NullValue_NULL_VALUE
+	for _, useEnumNumbers := range []bool{false, true} {
+		m := &runtime.JSONPb{MarshalOptions: protojson.MarshalOptions{UseEnumNumbers: useEnumNumbers}}
+		for _, tc := range []struct {
+			name string
+			in   any
+			want string
+		}{
+			{"scalar", null, `null`},
+			{"pointer", null.Enum(), `null`},
+			{"list", []structpb.NullValue{null, null}, `[null,null]`},
+			{"map", map[string]structpb.NullValue{"key": null}, `{"key":null}`},
+		} {
+			t.Run(tc.name+"/UseEnumNumbers="+strconv.FormatBool(useEnumNumbers), func(t *testing.T) {
+				got, err := m.Marshal(tc.in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != tc.want {
+					t.Errorf("Marshal(%#v) = %q, want %q", tc.in, got, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestJSONPbDecoderSymbolicEnum(t *testing.T) {
 	m := runtime.JSONPb{}
 	var got examplepb.NumericEnum
@@ -1188,5 +1272,53 @@ func TestJSONPbDecoderSymbolicEnum(t *testing.T) {
 	var nv []structpb.NullValue
 	if err := m.NewDecoder(strings.NewReader(`[null]`)).Decode(&nv); err != nil || !reflect.DeepEqual(nv, []structpb.NullValue{structpb.NullValue_NULL_VALUE}) {
 		t.Errorf("Decode([null]) into []structpb.NullValue = %v, %v; want [NULL_VALUE]", nv, err)
+	}
+}
+
+func TestJSONPbUnmarshalRejectsTrailingData(t *testing.T) {
+	// Unmarshal is handed one whole message, so anything after the first JSON
+	// value is a malformed body. protojson and encoding/json both refuse it.
+	for _, data := range []string{
+		`{"id":"a"}{"id":"b"}`,
+		`{"id":"a"} garbage`,
+		`{"id":"a"},{"id":"b"}`,
+		`{"id":"a"}]`,
+		`{"id":"a"} null`,
+	} {
+		t.Run(data, func(t *testing.T) {
+			var msg examplepb.SimpleMessage
+			if err := (&runtime.JSONPb{}).Unmarshal([]byte(data), &msg); err == nil {
+				t.Errorf("runtime.JSONPb{}.Unmarshal(%q, &msg) succeeded with Id %q; want an error", data, msg.GetId())
+			}
+		})
+	}
+}
+
+func TestJSONPbUnmarshalAcceptsSurroundingSpace(t *testing.T) {
+	// Whitespace around the value is not trailing data.
+	for _, data := range []string{`{"id":"a"}`, ` {"id":"a"} `, "\n{\"id\":\"a\"}\n\t"} {
+		t.Run(data, func(t *testing.T) {
+			var msg examplepb.SimpleMessage
+			if err := (&runtime.JSONPb{}).Unmarshal([]byte(data), &msg); err != nil {
+				t.Errorf("runtime.JSONPb{}.Unmarshal(%q, &msg) failed with %v; want success", data, err)
+			} else if msg.GetId() != "a" {
+				t.Errorf("runtime.JSONPb{}.Unmarshal(%q, &msg) produced Id %q; want %q", data, msg.GetId(), "a")
+			}
+		})
+	}
+}
+
+func TestJSONPbDecoderStillReadsAStream(t *testing.T) {
+	// The streaming decoder must keep reading one value per call: a
+	// client-streaming handler sends several messages on one body.
+	dec := (&runtime.JSONPb{}).NewDecoder(strings.NewReader(`{"id":"a"}{"id":"b"}`))
+	for _, want := range []string{"a", "b"} {
+		var msg examplepb.SimpleMessage
+		if err := dec.Decode(&msg); err != nil {
+			t.Fatalf("Decode() failed with %v; want Id %q", err, want)
+		}
+		if msg.GetId() != want {
+			t.Errorf("Decode() produced Id %q; want %q", msg.GetId(), want)
+		}
 	}
 }

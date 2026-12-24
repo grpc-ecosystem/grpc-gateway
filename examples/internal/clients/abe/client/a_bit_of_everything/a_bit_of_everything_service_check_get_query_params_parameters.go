@@ -147,6 +147,12 @@ type ABitOfEverythingServiceCheckGetQueryParamsParams struct {
 	// Format: int64
 	NestedAnnotationAmount *int64
 
+	/* NestedAnnotationName.
+
+	   name is nested field.
+	*/
+	NestedAnnotationName *string
+
 	/* NestedAnnotationOk.
 
 	    DeepEnum description.
@@ -587,6 +593,17 @@ func (o *ABitOfEverythingServiceCheckGetQueryParamsParams) WithNestedAnnotationA
 // SetNestedAnnotationAmount adds the nestedAnnotationAmount to the a bit of everything service check get query params params
 func (o *ABitOfEverythingServiceCheckGetQueryParamsParams) SetNestedAnnotationAmount(nestedAnnotationAmount *int64) {
 	o.NestedAnnotationAmount = nestedAnnotationAmount
+}
+
+// WithNestedAnnotationName adds the nestedAnnotationName to the a bit of everything service check get query params params
+func (o *ABitOfEverythingServiceCheckGetQueryParamsParams) WithNestedAnnotationName(nestedAnnotationName *string) *ABitOfEverythingServiceCheckGetQueryParamsParams {
+	o.SetNestedAnnotationName(nestedAnnotationName)
+	return o
+}
+
+// SetNestedAnnotationName adds the nestedAnnotationName to the a bit of everything service check get query params params
+func (o *ABitOfEverythingServiceCheckGetQueryParamsParams) SetNestedAnnotationName(nestedAnnotationName *string) {
+	o.NestedAnnotationName = nestedAnnotationName
 }
 
 // WithNestedAnnotationOk adds the nestedAnnotationOk to the a bit of everything service check get query params params
@@ -1205,6 +1222,23 @@ func (o *ABitOfEverythingServiceCheckGetQueryParamsParams) WriteToRequest(r runt
 		if qNestedAnnotationAmount != "" {
 
 			if err := r.SetQueryParam("nestedAnnotation.amount", qNestedAnnotationAmount); err != nil {
+				return err
+			}
+		}
+	}
+
+	if o.NestedAnnotationName != nil {
+
+		// query param nestedAnnotation.name
+		var qrNestedAnnotationName string
+
+		if o.NestedAnnotationName != nil {
+			qrNestedAnnotationName = *o.NestedAnnotationName
+		}
+		qNestedAnnotationName := qrNestedAnnotationName
+		if qNestedAnnotationName != "" {
+
+			if err := r.SetQueryParam("nestedAnnotation.name", qNestedAnnotationName); err != nil {
 				return err
 			}
 		}

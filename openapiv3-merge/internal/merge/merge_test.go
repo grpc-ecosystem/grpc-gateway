@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -117,6 +118,297 @@ func TestMerge_PathCollisionIdenticalValues(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("expected identical paths to merge, got: %v", err)
+	}
+}
+
+func TestMerge_DuplicateOperationID(t *testing.T) {
+	// protoc-gen-openapiv3 only keeps operationIds unique within one file:
+	// services of the same name in two packages both get
+	// "<Service>_<Method>". OpenAPI requires the id to be unique among all
+	// operations of the merged document, webhooks included.
+	a := `{
+  "openapi": "3.1.0",
+  "info": { "title": "a", "version": "1.0.0" },
+  "paths": { "/v1/users/{id}": { "get": { "operationId": "UserService_GetUser", "responses": { "200": { "description": "ok" } } } } }
+}`
+	for _, tc := range []struct {
+		name  string
+		b     string
+		where string
+	}{
+		{
+			name: "paths",
+			b: `{
+  "openapi": "3.1.0",
+  "info": { "title": "b", "version": "1.0.0" },
+  "paths": { "/v2/users/{id}": { "get": { "operationId": "UserService_GetUser", "responses": { "200": { "description": "ok" } } } } }
+}`,
+			where: `get paths."/v2/users/{id}" in b.json`,
+		},
+		{
+			name: "webhooks",
+			b: `{
+  "openapi": "3.1.0",
+  "info": { "title": "b", "version": "1.0.0" },
+  "webhooks": { "userFetched": { "post": { "operationId": "UserService_GetUser", "responses": { "200": { "description": "ok" } } } } }
+}`,
+			where: `post webhooks."userFetched" in b.json`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Merge([]Input{
+				{Name: "a.json", Data: []byte(a)},
+				{Name: "b.json", Data: []byte(tc.b)},
+			})
+			if err == nil {
+				t.Fatal("expected error on duplicate operationId, got nil")
+			}
+			for _, want := range []string{`"UserService_GetUser"`, `get paths."/v1/users/{id}" in a.json`, tc.where} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error should mention %s; got: %v", want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestMerge_EquivalentPaths(t *testing.T) {
+	// OpenAPI: "Templated paths with the same hierarchy but different
+	// templated names MUST NOT exist as they are identical."
+	// protoc-gen-openapiv3 only keeps such paths apart within one file, so
+	// two inputs that name the parameters of the same path differently
+	// must not both end up in the merged document.
+	for _, tc := range []struct {
+		name  string
+		aPath string
+		bPath string
+	}{
+		{
+			name:  "one parameter",
+			aPath: "/v1/things/{id}",
+			bPath: "/v1/things/{thing.id}",
+		},
+		{
+			name:  "several parameters",
+			aPath: "/v1/shelves/{shelf}/books/{book}",
+			bPath: "/v1/shelves/{name}/books/{name_1}",
+		},
+		{
+			name:  "custom method",
+			aPath: "/v1/things/{id}:cancel",
+			bPath: "/v1/things/{name}:cancel",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Merge([]Input{
+				{Name: "a.json", Data: []byte(minimal("a", tc.aPath, "pkg.A"))},
+				{Name: "b.json", Data: []byte(minimal("b", tc.bPath, "pkg.B"))},
+			})
+			if err == nil {
+				t.Fatal("expected error on equivalent paths, got nil")
+			}
+			for _, want := range []string{strconv.Quote(tc.aPath), "a.json", strconv.Quote(tc.bPath), "b.json"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error should mention %s; got: %v", want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestMerge_EquivalentPathsLaterInputs(t *testing.T) {
+	// The error names the inputs that declare the equivalent paths, not the
+	// first input.
+	_, err := Merge([]Input{
+		{Name: "a.json", Data: []byte(minimal("a", "/v1/other", "pkg.A"))},
+		{Name: "b.json", Data: []byte(minimal("b", "/v1/things/{id}", "pkg.B"))},
+		{Name: "c.json", Data: []byte(minimal("c", "/v1/things/{thing.id}", "pkg.C"))},
+	})
+	if err == nil {
+		t.Fatal("expected error on equivalent paths in b.json and c.json, got nil")
+	}
+	for _, want := range []string{`"/v1/things/{id}" in b.json`, `"/v1/things/{thing.id}": c.json`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error should mention %s; got: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "a.json") {
+		t.Errorf("error should not mention a.json; got: %v", err)
+	}
+}
+
+func TestMerge_EquivalentPathsOverlappingInputs(t *testing.T) {
+	// Each input declares two of the three equivalent paths, and they
+	// share one of them, but no input declares all three.
+	a := `{
+  "openapi": "3.1.0",
+  "info": { "title": "a", "version": "1.0.0" },
+  "paths": {
+    "/v1/things/{a}": { "get": { "operationId": "Op_a", "responses": { "200": { "description": "ok" } } } },
+    "/v1/things/{b}": { "get": { "operationId": "Op_b", "responses": { "200": { "description": "ok" } } } }
+  }
+}`
+	b := `{
+  "openapi": "3.1.0",
+  "info": { "title": "b", "version": "1.0.0" },
+  "paths": {
+    "/v1/things/{b}": { "get": { "operationId": "Op_b", "responses": { "200": { "description": "ok" } } } },
+    "/v1/things/{c}": { "get": { "operationId": "Op_c", "responses": { "200": { "description": "ok" } } } }
+  }
+}`
+	_, err := Merge([]Input{
+		{Name: "a.json", Data: []byte(a)},
+		{Name: "b.json", Data: []byte(b)},
+	})
+	if err == nil {
+		t.Fatal("expected error on equivalent paths that no input declares together, got nil")
+	}
+	for _, want := range []string{"a.json", "b.json"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error should mention %s; got: %v", want, err)
+		}
+	}
+}
+
+func TestMerge_EquivalentPathsSameInput(t *testing.T) {
+	// protoc-gen-openapiv3 emits a second template of the same shape when
+	// the method is already taken on the first, so equivalent paths that
+	// one input declares together are left as they are, including when
+	// that input is given twice.
+	a := `{
+  "openapi": "3.1.0",
+  "info": { "title": "a", "version": "1.0.0" },
+  "paths": {
+    "/v1/things/{id}": { "get": { "operationId": "ThingService_GetThing", "responses": { "200": { "description": "ok" } } } },
+    "/v1/things/{thing.id}": { "get": { "operationId": "ThingService_GetOtherThing", "responses": { "200": { "description": "ok" } } } }
+  }
+}`
+	out, err := Merge([]Input{
+		{Name: "a.json", Data: []byte(a)},
+		{Name: "b.json", Data: []byte(minimal("b", "/v1/other", "pkg.B"))},
+		{Name: "a-again.json", Data: []byte(a)},
+	})
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, out)
+	}
+	paths := got["paths"].(map[string]any)
+	for _, p := range []string{"/v1/things/{id}", "/v1/things/{thing.id}", "/v1/other"} {
+		if _, ok := paths[p]; !ok {
+			t.Errorf("paths missing %s; got %v", p, paths)
+		}
+	}
+}
+
+func TestMerge_EquivalentPathsOrderIndependent(t *testing.T) {
+	// b.json declares two templates of the same shape. a.json and s.json
+	// each hold an identical copy of one of them, so every order of the
+	// three merges to b.json's paths and must succeed. c.json renames the
+	// parameter on its own and must fail in either order.
+	a := minimal("a", "/v1/things/{id}", "pkg.X")
+	s := minimal("s", "/v1/things/{key}", "pkg.Y")
+	b := `{
+  "openapi": "3.1.0",
+  "info": { "title": "b", "version": "1.0.0" },
+  "paths": {
+    "/v1/things/{id}": { "get": { "operationId": "Op_pkg.X", "responses": { "200": { "description": "ok" } } } },
+    "/v1/things/{key}": { "get": { "operationId": "Op_pkg.Y", "responses": { "200": { "description": "ok" } } } }
+  }
+}`
+	c := minimal("c", "/v1/things/{thing.id}", "pkg.Z")
+	inputs := map[string]Input{
+		"a": {Name: "a.json", Data: []byte(a)},
+		"b": {Name: "b.json", Data: []byte(b)},
+		"s": {Name: "s.json", Data: []byte(s)},
+		"c": {Name: "c.json", Data: []byte(c)},
+	}
+	for _, tc := range []struct {
+		order   []string
+		wantErr bool
+	}{
+		{order: []string{"a", "b", "s"}},
+		{order: []string{"a", "s", "b"}},
+		{order: []string{"b", "a", "s"}},
+		{order: []string{"b", "s", "a"}},
+		{order: []string{"s", "a", "b"}},
+		{order: []string{"s", "b", "a"}},
+		{order: []string{"a", "c"}, wantErr: true},
+		{order: []string{"c", "a"}, wantErr: true},
+	} {
+		t.Run(strings.Join(tc.order, ","), func(t *testing.T) {
+			var in []Input
+			for _, name := range tc.order {
+				in = append(in, inputs[name])
+			}
+			_, err := Merge(in)
+			if tc.wantErr && err == nil {
+				t.Fatal("expected error on equivalent paths, got nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("Merge: %v", err)
+			}
+		})
+	}
+}
+
+func TestMerge_DifferentShapesMerge(t *testing.T) {
+	// Paths whose shapes differ are different paths, however their
+	// parameters are named.
+	for _, tc := range []struct {
+		name  string
+		aPath string
+		bPath string
+	}{
+		{"concrete next to templated", "/v1/things/{id}", "/v1/things/mine"},
+		{"custom method next to plain template", "/v1/things/{id}", "/v1/things/{id}:cancel"},
+		{"different custom methods", "/v1/things/{id}:cancel", "/v1/things/{name}:undelete"},
+		{"different literal between parameters", "/v1/shelves/{shelf}/books/{book}", "/v1/shelves/{shelf}/authors/{author}"},
+		{"different parameter count", "/v1/things/{id}", "/v1/things/{id}/parts/{part}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := Merge([]Input{
+				{Name: "a.json", Data: []byte(minimal("a", tc.aPath, "pkg.A"))},
+				{Name: "b.json", Data: []byte(minimal("b", tc.bPath, "pkg.B"))},
+			})
+			if err != nil {
+				t.Fatalf("expected paths of different shapes to merge, got: %v", err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("invalid JSON output: %v\n%s", err, out)
+			}
+			paths := got["paths"].(map[string]any)
+			for _, p := range []string{tc.aPath, tc.bPath} {
+				if _, ok := paths[p]; !ok {
+					t.Errorf("paths missing %s; got %v", p, paths)
+				}
+			}
+		})
+	}
+}
+
+func TestMerge_WebhookNamesNotShapeChecked(t *testing.T) {
+	// Webhook keys are names, not URL templates, so they are not compared
+	// by shape, with each other or with paths.
+	a := `{
+  "openapi": "3.1.0",
+  "info": { "title": "a", "version": "1.0.0" },
+  "paths": { "/v1/things/{id}": { "get": { "operationId": "A_Get", "responses": { "200": { "description": "ok" } } } } },
+  "webhooks": { "{tenant}.created": { "post": { "operationId": "A_Hook", "responses": { "200": { "description": "ok" } } } } }
+}`
+	b := `{
+  "openapi": "3.1.0",
+  "info": { "title": "b", "version": "1.0.0" },
+  "webhooks": {
+    "/v1/things/{thing.id}": { "post": { "operationId": "B_Hook1", "responses": { "200": { "description": "ok" } } } },
+    "{org}.created": { "post": { "operationId": "B_Hook2", "responses": { "200": { "description": "ok" } } } }
+  }
+}`
+	if _, err := Merge([]Input{{Name: "a.json", Data: []byte(a)}, {Name: "b.json", Data: []byte(b)}}); err != nil {
+		t.Fatalf("expected webhooks to be exempt from the path-shape rule, got: %v", err)
 	}
 }
 
@@ -273,7 +565,7 @@ func TestMerge_InfoIdentical(t *testing.T) {
 	body := `{
   "openapi": "3.1.0",
   "info": { "title": "shared", "version": "1.0.0" },
-  "paths": { "/PATH": { "get": { "operationId": "Op_X", "responses": { "200": { "description": "ok" } } } } }
+  "paths": { "/PATH": { "get": { "operationId": "Op_PATH", "responses": { "200": { "description": "ok" } } } } }
 }`
 	a := strings.ReplaceAll(body, "PATH", "a")
 	b := strings.ReplaceAll(body, "PATH", "b")

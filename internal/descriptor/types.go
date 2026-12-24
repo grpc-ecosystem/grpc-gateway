@@ -259,6 +259,8 @@ type Field struct {
 	FieldMessage *Message
 	// ForcePrefixedName when set to true, prefixes a type with a package prefix.
 	ForcePrefixedName bool
+	// EditionsExplicitPresence reports whether an editions scalar or enum outside a oneof has explicit presence.
+	EditionsExplicitPresence bool
 }
 
 // FQFN returns a fully qualified field name of this field.
@@ -279,15 +281,30 @@ type Parameter struct {
 // ConvertFuncExpr returns a go expression of a converter function.
 // The converter function converts a string into a value for the parameter.
 func (p Parameter) ConvertFuncExpr() (string, error) {
+	return p.convertFuncExpr(false)
+}
+
+// OpaqueConvertFuncExpr returns a go expression of a converter function for
+// the opaque API, whose scalar setters take non-pointer values even for proto2
+// and proto3 optional fields.
+func (p Parameter) OpaqueConvertFuncExpr() (string, error) {
+	return p.convertFuncExpr(true)
+}
+
+func (p Parameter) convertFuncExpr(opaque bool) (string, error) {
 	tbl := proto3ConvertFuncs
-	if !p.IsProto2() && p.IsRepeated() {
-		tbl = proto3RepeatedConvertFuncs
-	} else if !p.IsProto2() && p.IsOptionalProto3() {
-		tbl = proto3OptionalConvertFuncs
-	} else if p.IsProto2() && !p.IsRepeated() {
-		tbl = proto2ConvertFuncs
-	} else if p.IsProto2() && p.IsRepeated() {
-		tbl = proto2RepeatedConvertFuncs
+	if p.IsRepeated() {
+		if p.IsProto2() && !opaque {
+			tbl = proto2RepeatedConvertFuncs
+		} else {
+			tbl = proto3RepeatedConvertFuncs
+		}
+	} else if !opaque {
+		if p.IsProto2() {
+			tbl = proto2ConvertFuncs
+		} else if p.IsOptionalProto3() {
+			tbl = proto3OptionalConvertFuncs
+		}
 	}
 	typ := p.Target.GetType()
 	conv, ok := tbl[typ]
@@ -378,12 +395,13 @@ func (p FieldPath) IsNestedProto3() bool {
 	return false
 }
 
-// IsOptionalProto3 indicates whether the FieldPath is a proto3 optional field.
+// IsOptionalProto3 reports whether the path starts with a proto3 optional field
+// or an editions scalar or enum with explicit presence outside a oneof.
 func (p FieldPath) IsOptionalProto3() bool {
 	if len(p) == 0 {
 		return false
 	}
-	return p[0].Target.GetProto3Optional()
+	return p[0].Target.GetProto3Optional() || p[0].Target.EditionsExplicitPresence
 }
 
 // AssignableExpr is an assignable expression in Go to be used to assign a value to the target field.
@@ -452,7 +470,7 @@ func (p FieldPath) AssignableExprPrep(msgExpr string, currentPackage string) str
 			s := `if %s == nil {
 				%s =&%s{}
 			} else if _, ok := %s.(*%s); !ok {
-				return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *%s, but: %%t\n",%s)
+				return nil, metadata, status.Errorf(codes.InvalidArgument, "expect type: *%s, but: %%T", %s)
 			}`
 
 			preparations = append(preparations, fmt.Sprintf(s, components, components, oneofFieldName, components, oneofFieldName, oneofFieldName, components))

@@ -33,6 +33,7 @@ go_test(
     deps = [
         "//internal/descriptor",
         "//internal/httprule",
+        "@org_golang_google_genproto_googleapis_api//annotations",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//reflect/protodesc",
         "@org_golang_google_protobuf//types/descriptorpb",

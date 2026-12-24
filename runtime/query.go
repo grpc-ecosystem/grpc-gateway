@@ -146,19 +146,22 @@ func PopulateFieldFromPath(msg proto.Message, fieldPathString string, value stri
 	return populateFieldValueFromPath(msg.ProtoReflect(), fieldPath, []string{value}, false)
 }
 
+// normalizeFieldPath replaces the elements of fieldPath with the proto names of
+// the fields they select. Elements after the first one that cannot be followed
+// are kept as they are.
 func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []string {
 	// newFieldPath stays nil while every element is already a proto name, so
 	// the common case returns fieldPath without a copy.
 	var newFieldPath []string
 	for i, fieldName := range fieldPath {
 		fields := msgValue.Descriptor().Fields()
-		fieldDesc := fields.ByTextName(fieldName)
+		// Like protojson, prefer the JSON name: it may be the proto name of another field.
+		fieldDesc := fields.ByJSONName(fieldName)
 		if fieldDesc == nil {
-			fieldDesc = fields.ByJSONName(fieldName)
+			fieldDesc = fields.ByTextName(fieldName)
 		}
 		if fieldDesc == nil {
-			// return initial field path values if no matching  message field was found
-			return fieldPath
+			break
 		}
 
 		if name := string(fieldDesc.Name()); newFieldPath != nil {
@@ -176,7 +179,7 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 
 		// Only singular message fields are allowed
 		if fieldDesc.Message() == nil || fieldDesc.Cardinality() == protoreflect.Repeated {
-			return fieldPath
+			break
 		}
 
 		// Get the nested message
@@ -186,7 +189,7 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 	if newFieldPath == nil {
 		return fieldPath
 	}
-	return newFieldPath
+	return append(newFieldPath, fieldPath[len(newFieldPath):]...)
 }
 
 func populateFieldValueFromPath(msgValue protoreflect.Message, fieldPath []string, values []string, hasMapKey bool) error {
@@ -293,7 +296,7 @@ func populateMapField(fieldDescriptor protoreflect.FieldDescriptor, mp protorefl
 		return fmt.Errorf("more than one value provided for key %q in map %q", values[0], fieldDescriptor.FullName())
 	}
 
-	key, err := parseField(fieldDescriptor.MapKey(), values[0])
+	key, err := parseMapKey(fieldDescriptor.MapKey(), values[0])
 	if err != nil {
 		return fmt.Errorf("parsing map key %q: %w", fieldDescriptor.FullName().Name(), err)
 	}
@@ -357,41 +360,20 @@ func populateKeyValueListField(fieldDescriptor protoreflect.FieldDescriptor, lis
 	return nil
 }
 
-func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (protoreflect.Value, error) {
+// parseMapKey parses a map key the way the proto3 JSON mapping does.
+//
+// An integer map key is not a JSON number: it is a JSON object member name, and
+// protojson reads it with strconv.ParseInt or strconv.ParseUint directly rather
+// than through the number grammar (see unmarshalMapKey in
+// google.golang.org/protobuf/encoding/protojson). So where an integer *value*
+// may be spelled "1e2" or "5.0" but not "+1" or "010", an integer *key* is the
+// other way round. Keep a key named in a query parameter in step with the same
+// key in a request body by parsing it the same way.
+//
+// Only integer keys differ; every other kind of key parses as an ordinary
+// field.
+func parseMapKey(fieldDescriptor protoreflect.FieldDescriptor, value string) (protoreflect.Value, error) {
 	switch fieldDescriptor.Kind() {
-	case protoreflect.BoolKind:
-		v, err := strconv.ParseBool(value)
-		if err != nil {
-			return protoreflect.Value{}, err
-		}
-		return protoreflect.ValueOfBool(v), nil
-	case protoreflect.EnumKind:
-		enum, err := protoregistry.GlobalTypes.FindEnumByName(fieldDescriptor.Enum().FullName())
-		if err != nil {
-			if errors.Is(err, protoregistry.NotFound) {
-				return protoreflect.Value{}, fmt.Errorf("enum %q is not registered", fieldDescriptor.Enum().FullName())
-			}
-			return protoreflect.Value{}, fmt.Errorf("failed to look up enum: %w", err)
-		}
-		// Look for enum by name
-		v := enum.Descriptor().Values().ByName(protoreflect.Name(value))
-		if v == nil {
-			i, err := strconv.ParseInt(value, 10, 32)
-			if err != nil {
-				return protoreflect.Value{}, fmt.Errorf("%q is not a valid value", value)
-			}
-			// Look for enum by number
-			if v = enum.Descriptor().Values().ByNumber(protoreflect.EnumNumber(i)); v == nil {
-				// A proto3 enum is open: numeric values unknown to this
-				// descriptor are still valid and must be preserved, the way
-				// protojson accepts them. Closed (proto2) enums reject them.
-				if !fieldDescriptor.Enum().IsClosed() {
-					return protoreflect.ValueOfEnum(protoreflect.EnumNumber(i)), nil
-				}
-				return protoreflect.Value{}, fmt.Errorf("%q is not a valid value", value)
-			}
-		}
-		return protoreflect.ValueOfEnum(v.Number()), nil
 	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
 		v, err := strconv.ParseInt(value, 10, 32)
 		if err != nil {
@@ -412,6 +394,70 @@ func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (pro
 		return protoreflect.ValueOfUint32(uint32(v)), nil
 	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
 		v, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfUint64(v), nil
+	default:
+		return parseField(fieldDescriptor, value)
+	}
+}
+
+func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (protoreflect.Value, error) {
+	switch fieldDescriptor.Kind() {
+	case protoreflect.BoolKind:
+		v, err := strconv.ParseBool(value)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfBool(v), nil
+	case protoreflect.EnumKind:
+		enum, err := protoregistry.GlobalTypes.FindEnumByName(fieldDescriptor.Enum().FullName())
+		if err != nil {
+			if errors.Is(err, protoregistry.NotFound) {
+				return protoreflect.Value{}, fmt.Errorf("enum %q is not registered", fieldDescriptor.Enum().FullName())
+			}
+			return protoreflect.Value{}, fmt.Errorf("failed to look up enum: %w", err)
+		}
+		// Look for enum by name
+		v := enum.Descriptor().Values().ByName(protoreflect.Name(value))
+		if v == nil {
+			i, err := parseInt(value, 32)
+			if err != nil {
+				return protoreflect.Value{}, fmt.Errorf("%q is not a valid value", value)
+			}
+			// Look for enum by number
+			if v = enum.Descriptor().Values().ByNumber(protoreflect.EnumNumber(i)); v == nil {
+				// A proto3 enum is open: numeric values unknown to this
+				// descriptor are still valid and must be preserved, the way
+				// protojson accepts them. Closed (proto2) enums reject them.
+				if !fieldDescriptor.Enum().IsClosed() {
+					return protoreflect.ValueOfEnum(protoreflect.EnumNumber(i)), nil
+				}
+				return protoreflect.Value{}, fmt.Errorf("%q is not a valid value", value)
+			}
+		}
+		return protoreflect.ValueOfEnum(v.Number()), nil
+	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
+		v, err := parseInt(value, 32)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfInt32(int32(v)), nil
+	case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
+		v, err := parseInt(value, 64)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfInt64(v), nil
+	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
+		v, err := parseUint(value, 32)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfUint32(uint32(v)), nil
+	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
+		v, err := parseUint(value, 64)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
@@ -466,32 +512,69 @@ func fieldMaskPathToSnakeCase(path string) string {
 	return b.String()
 }
 
+// isJSONDuration reports whether value is a google.protobuf.Duration written in
+// the protobuf JSON form: a decimal number of seconds followed by "s", as in
+// "1s", "1.5s" or "315576000000s". The unit suffixes time.ParseDuration takes
+// are not that form, since a letter sits between the number and the "s" of
+// "1ns", "100ms" and "1us", and "1h" and "1m" do not end in "s" at all.
+//
+// Whether the number itself is one protojson accepts is left to protojson.
+func isJSONDuration(value string) bool {
+	seconds, ok := strings.CutSuffix(value, "s")
+	if !ok {
+		return false
+	}
+	seconds = strings.TrimPrefix(strings.TrimPrefix(seconds, "-"), "+")
+
+	var digits, points int
+	for i := range len(seconds) {
+		switch c := seconds[i]; {
+		case c >= '0' && c <= '9':
+			digits++
+		case c == '.':
+			points++
+		default:
+			return false
+		}
+	}
+
+	return digits > 0 && points <= 1
+}
+
 func parseMessage(msgDescriptor protoreflect.MessageDescriptor, value string) (protoreflect.Value, error) {
 	var msg proto.Message
 	switch msgDescriptor.FullName() {
 	case "google.protobuf.Timestamp":
-		t, err := time.Parse(time.RFC3339Nano, value)
-		if err != nil {
+		// Read by protojson, which encodes the responses, so a query parameter
+		// is read exactly as the same value in a body or a path parameter is.
+		// time.RFC3339Nano would instead drop the tenth and later digits of a
+		// fraction of a second, which protojson refuses.
+		var ts timestamppb.Timestamp
+		if err := protojson.Unmarshal([]byte(strconv.Quote(value)), &ts); err != nil {
 			return protoreflect.Value{}, err
 		}
-		timestamp := timestamppb.New(t)
-		if ok := timestamp.IsValid(); !ok {
-			return protoreflect.Value{}, fmt.Errorf("%s before 0001-01-01", value)
-		}
-		msg = timestamp
+		msg = &ts
 	case "google.protobuf.Duration":
-		d, err := time.ParseDuration(value)
-		if err != nil {
-			// time.Duration only covers about +-292 years, but a Duration may
-			// span +-10000 years, and protojson (which encodes the responses)
-			// writes such values as e.g. "315576000000s". Fall back to the
-			// protojson form so those values can be sent back as well.
+		// A value in the protobuf JSON form, a decimal number of seconds
+		// followed by "s", is read by protojson for the same reason, and
+		// because time.ParseDuration drops any part of it finer than a
+		// nanosecond: "0.0000000001s" would arrive as a zero duration.
+		// protojson also covers the whole +-10000 year range of a Duration,
+		// which time.Duration, about +-292 years, does not.
+		if isJSONDuration(value) {
 			var pd durationpb.Duration
-			if protojson.Unmarshal([]byte(strconv.Quote(value)), &pd) != nil {
+			if err := protojson.Unmarshal([]byte(strconv.Quote(value)), &pd); err != nil {
 				return protoreflect.Value{}, err
 			}
 			msg = &pd
 			break
+		}
+		// Anything else is read as a Go duration string, so that the unit
+		// suffixes time.ParseDuration understands, such as "1h" and "100ms",
+		// keep working.
+		d, err := time.ParseDuration(value)
+		if err != nil {
+			return protoreflect.Value{}, err
 		}
 		msg = durationpb.New(d)
 	case "google.protobuf.DoubleValue":
@@ -507,25 +590,25 @@ func parseMessage(msgDescriptor protoreflect.MessageDescriptor, value string) (p
 		}
 		msg = wrapperspb.Float(float32(v))
 	case "google.protobuf.Int64Value":
-		v, err := strconv.ParseInt(value, 10, 64)
+		v, err := parseInt(value, 64)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 		msg = wrapperspb.Int64(v)
 	case "google.protobuf.Int32Value":
-		v, err := strconv.ParseInt(value, 10, 32)
+		v, err := parseInt(value, 32)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 		msg = wrapperspb.Int32(int32(v))
 	case "google.protobuf.UInt64Value":
-		v, err := strconv.ParseUint(value, 10, 64)
+		v, err := parseUint(value, 64)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
 		msg = wrapperspb.UInt64(v)
 	case "google.protobuf.UInt32Value":
-		v, err := strconv.ParseUint(value, 10, 32)
+		v, err := parseUint(value, 32)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
@@ -546,9 +629,23 @@ func parseMessage(msgDescriptor protoreflect.MessageDescriptor, value string) (p
 		msg = wrapperspb.Bytes(v)
 	case "google.protobuf.FieldMask":
 		fm := &field_mask.FieldMask{}
-		if value != "" {
-			for _, path := range strings.Split(value, ",") {
-				fm.Paths = append(fm.Paths, fieldMaskPathToSnakeCase(path))
+		// protojson trims the value before deciding that it holds no path, so
+		// trim it here too, rather than reading a blank one as a single empty
+		// path.
+		if paths := strings.TrimSpace(value); paths != "" {
+			for _, path := range strings.Split(paths, ",") {
+				snake := fieldMaskPathToSnakeCase(path)
+				// Unlike protojson, a path already written in snake_case is
+				// accepted, so that both spellings of a field work here. It
+				// still has to be a field path, though: an empty one, as in
+				// "a,,b", or one carrying a space or punctuation would
+				// otherwise reach the backend, which cannot act on it, in a
+				// mask the same request would be refused for in its body.
+				// The one exception is "*", which AIP-134 defines as a full replacement.
+				if snake != "*" && !protoreflect.FullName(snake).IsValid() {
+					return protoreflect.Value{}, fmt.Errorf("google.protobuf.FieldMask.paths contains invalid path: %q", path)
+				}
+				fm.Paths = append(fm.Paths, snake)
 			}
 		}
 		msg = fm

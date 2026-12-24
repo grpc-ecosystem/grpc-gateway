@@ -5,9 +5,9 @@ load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
 http_archive(
     name = "bazel_features",
-    sha256 = "6791dbf85c0a8edf5be06d74bdf5161470dc91a802f4734cbf84d7d335cb3d9e",
-    strip_prefix = "bazel_features-1.57.0",
-    url = "https://github.com/bazel-contrib/bazel_features/releases/download/v1.57.0/bazel_features-v1.57.0.tar.gz",
+    sha256 = "2e2fdac7059d6f365253f1fdb8651f1fb3de5a55a3e5b8ad2a1208e8bf35673f",
+    strip_prefix = "bazel_features-1.59.0",
+    url = "https://github.com/bazel-contrib/bazel_features/releases/download/v1.59.0/bazel_features-v1.59.0.tar.gz",
 )
 
 load("@bazel_features//:deps.bzl", "bazel_features_deps")
@@ -35,17 +35,17 @@ http_archive(
 # Define before rules_proto, otherwise we receive the version of com_google_protobuf from there
 http_archive(
     name = "com_google_protobuf",
-    sha256 = "4183b5142e70e8be782db7dcb63b97b6ae2e7583800d850c50d11d40ddf0f58f",
-    strip_prefix = "protobuf-37.0",
-    urls = ["https://github.com/protocolbuffers/protobuf/archive/v37.0.tar.gz"],
+    sha256 = "8925a1372fbf57fdacf5968eb957f8f0812b25bbe4a683021cee06ce1073fad7",
+    strip_prefix = "protobuf-37.1",
+    urls = ["https://github.com/protocolbuffers/protobuf/archive/v37.1.tar.gz"],
 )
 
 http_archive(
     name = "googleapis",
-    sha256 = "7336b673c9c11cd04b08ffab748cd11a5dcacee06e6d0a78ecf492c72d0a9b4a",
+    sha256 = "6af1453d4d131560173eadc74783db9b8f6b8fd76372396889a89eca90eef38d",
     strip_prefix = "googleapis-240b58fe7058f6fff77cba02f51d600170b6c421",
     urls = [
-        "https://github.com/googleapis/googleapis/archive/b958589b4265234f5052c120077ca729f9e372e7.zip",
+        "https://github.com/googleapis/googleapis/archive/172e6463a2dfae51c381cbeff940454b04f62bff.zip",
     ],
 )
 
@@ -87,10 +87,10 @@ rules_proto_toolchains()
 
 http_archive(
     name = "io_bazel_rules_go",
-    sha256 = "d4a6e93dc63944172bc3b915a11bfa8d7391c9f1fdc11d7e43724f497617f0e5",
+    sha256 = "f27f6f8c2efc359ca23ee8c149180c75d6fefe6435236046c769fc387e8c8297",
     urls = [
-        "https://mirror.bazel.build/github.com/bazelbuild/rules_go/releases/download/v0.65.0/rules_go-v0.65.0.zip",
-        "https://github.com/bazelbuild/rules_go/releases/download/v0.65.0/rules_go-v0.65.0.zip",
+        "https://mirror.bazel.build/github.com/bazelbuild/rules_go/releases/download/v0.66.0/rules_go-v0.66.0.zip",
+        "https://github.com/bazelbuild/rules_go/releases/download/v0.66.0/rules_go-v0.66.0.zip",
     ],
 )
 

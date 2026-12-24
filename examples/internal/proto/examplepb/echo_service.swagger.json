@@ -579,13 +579,6 @@
             "format": "int64"
           },
           {
-            "name": "status.progress",
-            "in": "query",
-            "required": false,
-            "type": "string",
-            "format": "int64"
-          },
-          {
             "name": "en",
             "in": "query",
             "required": false,
@@ -598,6 +591,12 @@
             "required": false,
             "type": "string",
             "format": "int64"
+          },
+          {
+            "name": "no.note",
+            "in": "query",
+            "required": false,
+            "type": "string"
           },
           {
             "name": "resourceId",
@@ -684,11 +683,10 @@
             "format": "int64"
           },
           {
-            "name": "no.progress",
+            "name": "status.note",
             "in": "query",
             "required": false,
-            "type": "string",
-            "format": "int64"
+            "type": "string"
           },
           {
             "name": "resourceId",

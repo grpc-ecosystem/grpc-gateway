@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,8 +15,10 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 )
 
 func TestDefaultHTTPError(t *testing.T) {
@@ -134,6 +137,35 @@ func TestDefaultHTTPError(t *testing.T) {
 	}
 }
 
+// quotaExceeded returns a status with one empty detail of the given type.
+func quotaExceeded(detailType string) *status.Status {
+	return status.FromProto(&statuspb.Status{
+		Code:    int32(codes.ResourceExhausted),
+		Message: "quota exceeded",
+		Details: []*anypb.Any{{TypeUrl: "type.googleapis.com/" + detailType}},
+	})
+}
+
+func TestDefaultHTTPErrorKeepsMarshalerContentType(t *testing.T) {
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{
+		HeaderMD: metadata.Pairs("content-type", "application/grpc", "x-request-id", "r1"),
+	})
+	mux := runtime.NewServeMux(runtime.WithOutgoingHeaderMatcher(func(key string) (string, bool) {
+		return key, true
+	}))
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+
+	runtime.HTTPError(ctx, mux, &runtime.JSONPb{}, w, req, status.Error(codes.NotFound, "no such resource"))
+
+	if got, want := w.Header().Values("Content-Type"), []string{"application/json"}; !slices.Equal(got, want) {
+		t.Errorf(`w.Header().Values("Content-Type") = %q; want %q`, got, want)
+	}
+	if got, want := w.Header().Get("X-Request-Id"), "r1"; got != want {
+		t.Errorf(`w.Header().Get("X-Request-Id") = %q; want %q`, got, want)
+	}
+}
+
 func TestHTTPStreamError(t *testing.T) {
 	ctx := context.Background()
 
@@ -154,6 +186,18 @@ func TestHTTPStreamError(t *testing.T) {
 			err:              status.Error(codes.InvalidArgument, "invalid request"),
 			expectedStatus:   status.New(codes.InvalidArgument, "invalid request"),
 			expectedResponse: []byte(`{"error":{"code":3,"message":"invalid request"}}`),
+		},
+		{
+			name:             "Error with details",
+			err:              quotaExceeded("google.rpc.ErrorInfo").Err(),
+			expectedStatus:   quotaExceeded("google.rpc.ErrorInfo"),
+			expectedResponse: []byte(`{"error":{"code":8,"message":"quota exceeded","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo"}]}}`),
+		},
+		{
+			name:             "Error with details of an unknown type",
+			err:              quotaExceeded("example.Unknown").Err(),
+			expectedStatus:   quotaExceeded("example.Unknown"),
+			expectedResponse: []byte(`{"error":{"code":8,"message":"quota exceeded"}}`),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,5 +224,86 @@ func TestHTTPStreamError(t *testing.T) {
 				t.Errorf("Expected response %s, got %s", tc.expectedResponse, w.Body.Bytes())
 			}
 		})
+	}
+}
+
+// marshalerFailingOn wraps a Marshaler and fails for the values failOn reports,
+// standing in for the real case: a status whose details carry an Any whose type
+// the binary does not link, which protojson cannot resolve.
+type marshalerFailingOn struct {
+	runtime.Marshaler
+	failOn func(v interface{}) bool
+}
+
+func (m marshalerFailingOn) Marshal(v interface{}) ([]byte, error) {
+	if m.failOn(v) {
+		return nil, errors.New(`proto: google.protobuf.Any: unable to resolve "type.googleapis.com/google.rpc.ErrorInfo": not found`)
+	}
+	return m.Marshaler.Marshal(v)
+}
+
+func hasDetails(v interface{}) bool {
+	s, ok := v.(*statuspb.Status)
+	return ok && len(s.GetDetails()) > 0
+}
+
+func TestDefaultHTTPErrorHandlerKeepsStatusWhenDetailsCannotMarshal(t *testing.T) {
+	// A detail the gateway binary cannot resolve must not turn a status the
+	// client can act on into one it cannot: report the code and the message,
+	// and drop only the details.
+	err, derr := status.New(codes.PermissionDenied, "account suspended").WithDetails(&errdetails.ErrorInfo{Reason: "SUSPENDED"})
+	if derr != nil {
+		t.Fatalf("status.WithDetails() failed with %v; want success", derr)
+	}
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/", nil)
+	m := marshalerFailingOn{Marshaler: &runtime.JSONPb{}, failOn: hasDetails}
+	runtime.HTTPError(context.Background(), runtime.NewServeMux(), m, w, r, err.Err())
+
+	if got, want := w.Code, http.StatusForbidden; got != want {
+		t.Errorf("runtime.HTTPError(...) wrote status %d; want %d", got, want)
+	}
+	var got statuspb.Status
+	if uerr := (&runtime.JSONPb{}).Unmarshal(w.Body.Bytes(), &got); uerr != nil {
+		t.Fatalf("unmarshalling the body %q failed with %v; want success", w.Body.String(), uerr)
+	}
+	if want := int32(codes.PermissionDenied); got.GetCode() != want {
+		t.Errorf("runtime.HTTPError(...) wrote code %d; want %d", got.GetCode(), want)
+	}
+	if want := "account suspended"; got.GetMessage() != want {
+		t.Errorf("runtime.HTTPError(...) wrote message %q; want %q", got.GetMessage(), want)
+	}
+	if len(got.GetDetails()) != 0 {
+		t.Errorf("runtime.HTTPError(...) wrote %d details; want none", len(got.GetDetails()))
+	}
+}
+
+func TestDefaultHTTPErrorHandlerKeepsStatusWhenNothingCanMarshal(t *testing.T) {
+	// Even where no body can be built, the status still reports what the
+	// backend said rather than a 500 the client would retry.
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/", nil)
+	m := marshalerFailingOn{Marshaler: &runtime.JSONPb{}, failOn: func(interface{}) bool { return true }}
+	runtime.HTTPError(context.Background(), runtime.NewServeMux(), m, w, r, status.Error(codes.NotFound, "no such thing"))
+
+	if got, want := w.Code, http.StatusNotFound; got != want {
+		t.Errorf("runtime.HTTPError(...) wrote status %d; want %d", got, want)
+	}
+	if got := w.Body.String(); !strings.Contains(got, "failed to marshal error message") {
+		t.Errorf("runtime.HTTPError(...) wrote body %q; want the fallback message", got)
+	}
+}
+
+func TestDefaultHTTPErrorHandlerMarshalFailureKeepsCustomStatus(t *testing.T) {
+	// A status set through WithRoutingErrorHandler still wins.
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/", nil)
+	m := marshalerFailingOn{Marshaler: &runtime.JSONPb{}, failOn: func(interface{}) bool { return true }}
+	err := runtime.HTTPStatusError{HTTPStatus: http.StatusTeapot, Err: status.Error(codes.NotFound, "no such thing")}
+	runtime.HTTPError(context.Background(), runtime.NewServeMux(), m, w, r, &err)
+
+	if got, want := w.Code, http.StatusTeapot; got != want {
+		t.Errorf("runtime.HTTPError(...) wrote status %d; want %d", got, want)
 	}
 }

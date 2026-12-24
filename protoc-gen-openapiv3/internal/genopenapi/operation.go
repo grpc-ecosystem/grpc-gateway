@@ -51,6 +51,7 @@ func buildOperation(b *schemaBuilder, svc *descriptor.Service, tag string, m *de
 
 	op.Responses = buildResponses(b, m, binding)
 	if o, ok := methodOperationAnnotation(m); ok {
+		b.linkScope = fmt.Sprintf("openapiv3 operation %s.%s", svc.GetName(), m.GetName())
 		if err := applyOperationOverride(op, o, b.doc.Components.Parameters, b.doc.Components.Examples); err != nil {
 			return nil, fmt.Errorf("openapiv3 operation %s.%s: %w", svc.GetName(), m.GetName(), err)
 		}
@@ -62,6 +63,11 @@ func buildOperation(b *schemaBuilder, svc *descriptor.Service, tag string, m *de
 				return nil, fmt.Errorf("openapiv3 operation %s.%s: %w", svc.GetName(), m.GetName(), err)
 			}
 		}
+		callbacks, err := buildCallbacks(b, o.GetCallbacks())
+		if err != nil {
+			return nil, fmt.Errorf("openapiv3 operation %s.%s: %w", svc.GetName(), m.GetName(), err)
+		}
+		op.Callbacks = callbacks
 		if o.GetOperationId() != "" && bindingIdx > 0 {
 			// Suffix additional bindings like the default ID so the
 			// operationId stays unique.
@@ -177,10 +183,14 @@ func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, 
 	deprecated := parentDeprecated || fieldDeprecated(field)
 
 	if field.GetType() == descriptorpb.FieldDescriptorProto_TYPE_MESSAGE &&
-		wellKnownTypeSchema(field.GetTypeName()) == nil {
-		// Non-WKT message: distinguish maps, repeated messages, and regular
-		// nested messages. An unresolved message falls through to the
-		// single-parameter path so the operation stays syntactically valid.
+		!isQueryValueMessage(field.GetTypeName()) {
+		// A message the runtime can't read from a single query value: a
+		// non-WKT message, or google.protobuf.Any or ListValue. The runtime
+		// sets their fields one by one instead ("detail.typeUrl",
+		// "tags.values"), so treat them like any other message. Distinguish
+		// maps, repeated messages, and regular nested messages. An
+		// unresolved message falls through to the single-parameter path so
+		// the operation stays syntactically valid.
 		msg, err := b.reg.LookupMsg("", field.GetTypeName())
 		switch {
 		case err != nil:
@@ -379,7 +389,8 @@ func (c *queryCycleChecker) leave(fqmn string) {
 //   - body="*": the body is the entire request message minus path parameters.
 //     We synthesize an inline object schema rather than referencing the
 //     request component, because the component still includes the path
-//     fields.
+//     fields. A well-known type has its own JSON form instead of an object
+//     with one property per field, so it uses that schema.
 //   - body="some_field": the body is just that field's type.
 func buildRequestBody(b *schemaBuilder, m *descriptor.Method, binding *descriptor.Binding) *RequestBodyRef {
 	if m.RequestType == nil {
@@ -387,6 +398,12 @@ func buildRequestBody(b *schemaBuilder, m *descriptor.Method, binding *descripto
 	}
 
 	if len(binding.Body.FieldPath) == 0 {
+		if wkt := wellKnownTypeSchema(m.RequestType.FQMN()); wkt != nil {
+			return &RequestBodyRef{Value: &RequestBody{
+				Content:  map[string]*MediaType{"application/json": {Schema: &SchemaOrRef{Value: wkt}}},
+				Required: true,
+			}}
+		}
 		// body="*": synthesize a body-only inline schema.
 		bodySchema := &Schema{Type: SchemaType{"object"}}
 		for _, field := range m.RequestType.Fields {
@@ -429,7 +446,7 @@ func buildResponses(b *schemaBuilder, m *descriptor.Method, binding *descriptor.
 		if desc == "" {
 			desc = "A successful response."
 		}
-		if m.ResponseType.FQMN() == httpBodyFQMN && binding.ResponseBody == nil {
+		if isHTTPBodyResponse(m, binding) {
 			// The runtime writes the data of a google.api.HttpBody as the
 			// raw response body, with its content_type as the Content-Type,
 			// both for a single response and for each message of a stream.
@@ -449,7 +466,7 @@ func buildResponses(b *schemaBuilder, m *descriptor.Method, binding *descriptor.
 				b.ensureMessageSchema(m.ResponseType)
 				schema = NewSchemaRef(schemaName(m.ResponseType.FQMN()))
 			}
-			if m.GetServerStreaming() && m.ResponseType.FQMN() != httpBodyFQMN {
+			if m.GetServerStreaming() {
 				desc += " (streaming responses)"
 				schema = streamResultSchema(b, m, schema)
 			}
@@ -462,6 +479,19 @@ func buildResponses(b *schemaBuilder, m *descriptor.Method, binding *descriptor.
 		resp.Default = &ResponseRef{Value: NewResponse("An unexpected error response.").WithJSONSchema(NewSchemaRef(statusSchemaName))}
 	}
 	return resp
+}
+
+// isHTTPBodyResponse reports whether the response body of a binding is a
+// google.api.HttpBody: the field selected by response_body if there is one,
+// the response message otherwise. A repeated HttpBody field is not, since the
+// runtime writes it as a JSON array.
+func isHTTPBodyResponse(m *descriptor.Method, binding *descriptor.Binding) bool {
+	if binding.ResponseBody == nil || len(binding.ResponseBody.FieldPath) == 0 {
+		return m.ResponseType.FQMN() == httpBodyFQMN
+	}
+	field := binding.ResponseBody.FieldPath[len(binding.ResponseBody.FieldPath)-1].Target
+	return field.GetTypeName() == httpBodyFQMN &&
+		field.GetLabel() != descriptorpb.FieldDescriptorProto_LABEL_REPEATED
 }
 
 // applyResponseOverrides adds the responses declared on an openapiv3_operation
@@ -546,7 +576,7 @@ func buildComponentResponses(b *schemaBuilder, responses map[string]*options.Res
 
 // responseSetsInlineFields reports whether o sets any field besides ref.
 func responseSetsInlineFields(o *options.Response) bool {
-	return o.GetDescription() != "" || len(o.GetMessages()) > 0 || len(o.GetHeaders()) > 0
+	return o.GetDescription() != "" || len(o.GetMessages()) > 0 || len(o.GetHeaders()) > 0 || len(o.GetLinks()) > 0
 }
 
 // convertResponse converts a single inline response. Description is
@@ -561,6 +591,19 @@ func convertResponse(b *schemaBuilder, label string, o *options.Response) (*Resp
 		return nil, err
 	}
 	r.Headers = headers
+	links, err := convertResponseLinks(label, o.GetLinks(), b.doc.Components.Links)
+	if err != nil {
+		return nil, err
+	}
+	r.Links = links
+	for _, name := range slices.Sorted(maps.Keys(links)) {
+		if l := links[name].Value; l != nil {
+			b.linkTargets = append(b.linkTargets, linkTarget{
+				label:       fmt.Sprintf("%s: %s.links[%q]", b.linkScope, label, name),
+				operationID: l.OperationID,
+			})
+		}
+	}
 	s, err := annotatedMessagesSchema(b, label, o.GetMessages())
 	if err != nil {
 		return nil, err
@@ -663,20 +706,171 @@ func buildComponentRequestBodies(b *schemaBuilder, bodies map[string]*options.Re
 		if o.GetRef() != "" {
 			return nil, fmt.Errorf("%s: ref is not allowed on a component request body", label)
 		}
-		if len(o.GetMessages()) == 0 {
-			return nil, fmt.Errorf("%s: messages is required", label)
-		}
-		s, err := annotatedMessagesSchema(b, label, o.GetMessages())
+		body, err := convertRequestBody(b, label, o)
 		if err != nil {
 			return nil, err
 		}
-		out[name] = &RequestBody{
-			Description: o.GetDescription(),
-			Content:     map[string]*MediaType{"application/json": {Schema: s}},
-			Required:    true,
-		}
+		out[name] = body
 	}
 	return out, nil
+}
+
+// convertRequestBody converts a request body that isn't derived from a
+// binding, so it must name the messages it holds.
+func convertRequestBody(b *schemaBuilder, label string, o *options.RequestBody) (*RequestBody, error) {
+	if len(o.GetMessages()) == 0 {
+		return nil, fmt.Errorf("%s: messages is required", label)
+	}
+	s, err := annotatedMessagesSchema(b, label, o.GetMessages())
+	if err != nil {
+		return nil, err
+	}
+	return &RequestBody{
+		Description: o.GetDescription(),
+		Content:     map[string]*MediaType{"application/json": {Schema: s}},
+		Required:    true,
+	}, nil
+}
+
+// buildCallbacks converts the callbacks of an operation annotation. A
+// callback either sets ref, naming an entry of the document's
+// components.callbacks, or lists its requests inline.
+//
+// Spec: https://spec.openapis.org/oas/v3.1.0#operationCallbacks
+func buildCallbacks(b *schemaBuilder, callbacks map[string]*options.Callback) (map[string]*CallbackRef, error) {
+	if len(callbacks) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]*CallbackRef, len(callbacks))
+	// Sorted so errors and schema registration don't depend on map order.
+	for _, name := range slices.Sorted(maps.Keys(callbacks)) {
+		label := fmt.Sprintf("callbacks[%q]", name)
+		if !componentNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("%s: name may only contain letters, digits, \".\", \"-\" and \"_\"", label)
+		}
+		c := callbacks[name]
+		if ref := c.GetRef(); ref != "" {
+			if len(c.GetRequests()) > 0 {
+				return nil, fmt.Errorf("%s: ref %q can't be combined with requests", label, ref)
+			}
+			if b.doc.Components.Callbacks[ref] == nil {
+				return nil, fmt.Errorf("%s: references undeclared component callback %q; add it to openapiv3_document.components.callbacks", label, ref)
+			}
+			out[name] = &CallbackRef{Ref: "#/components/callbacks/" + ref}
+			continue
+		}
+		v, err := convertCallback(b, label, c)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = &CallbackRef{Value: v}
+	}
+	return out, nil
+}
+
+// buildComponentCallbacks converts the reusable callbacks of a
+// document-level Components annotation. Each entry is checked like an
+// operation callback and can't be a reference itself.
+func buildComponentCallbacks(b *schemaBuilder, callbacks map[string]*options.Callback) (map[string]Callback, error) {
+	if len(callbacks) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]Callback, len(callbacks))
+	// Sorted so errors and schema registration don't depend on map order.
+	for _, name := range slices.Sorted(maps.Keys(callbacks)) {
+		label := fmt.Sprintf("callbacks[%q]", name)
+		if !componentNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("%s: name may only contain letters, digits, \".\", \"-\" and \"_\"", label)
+		}
+		c := callbacks[name]
+		if c.GetRef() != "" {
+			return nil, fmt.Errorf("%s: ref is not allowed on a component callback", label)
+		}
+		v, err := convertCallback(b, label, c)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = v
+	}
+	return out, nil
+}
+
+// convertCallback converts the requests of an inline callback into path
+// items keyed by their runtime expression. Requests sharing an expression
+// end up in one path item, so they need different methods.
+func convertCallback(b *schemaBuilder, label string, c *options.Callback) (Callback, error) {
+	if len(c.GetRequests()) == 0 {
+		return nil, fmt.Errorf("%s: requests is required", label)
+	}
+	// Links in the callback responses are reported under the callback.
+	scope := b.linkScope
+	defer func() { b.linkScope = scope }()
+	out := make(Callback)
+	seen := make(map[string]bool)
+	for i, r := range c.GetRequests() {
+		rlabel := fmt.Sprintf("%s.requests[%d]", label, i)
+		expr := r.GetExpression()
+		if expr == "" {
+			return nil, fmt.Errorf("%s: expression is required", rlabel)
+		}
+		if r.GetMethod() == "" {
+			return nil, fmt.Errorf("%s: method is required", rlabel)
+		}
+		method := strings.ToUpper(r.GetMethod())
+		if !isPathItemMethod(method) {
+			return nil, fmt.Errorf("%s: method %q isn't one OpenAPI can describe", rlabel, r.GetMethod())
+		}
+		key := method + " " + expr
+		if seen[key] {
+			return nil, fmt.Errorf("%s: another request already uses %s %q", rlabel, method, expr)
+		}
+		seen[key] = true
+		op := &Operation{
+			Summary:     r.GetSummary(),
+			Description: r.GetDescription(),
+		}
+		if rb := r.GetRequestBody(); rb != nil {
+			body, err := callbackRequestBody(b, rlabel+".request_body", rb)
+			if err != nil {
+				return nil, err
+			}
+			op.RequestBody = body
+		}
+		if len(r.GetResponses()) > 0 {
+			b.linkScope = fmt.Sprintf("%s: %s", scope, rlabel)
+			op.Responses = NewResponses()
+			if err := applyResponseOverrides(b, op.Responses, r.GetResponses()); err != nil {
+				return nil, fmt.Errorf("%s.%w", rlabel, err)
+			}
+		}
+		item := out[expr]
+		if item == nil {
+			item = &PathItem{}
+			out[expr] = item
+		}
+		item.SetOperation(method, op)
+	}
+	return out, nil
+}
+
+// callbackRequestBody converts the request body of a callback request,
+// either a ref to an entry of the document's components.request_bodies or
+// an inline body naming its messages.
+func callbackRequestBody(b *schemaBuilder, label string, o *options.RequestBody) (*RequestBodyRef, error) {
+	if name := o.GetRef(); name != "" {
+		if requestBodySetsInlineFields(o) {
+			return nil, fmt.Errorf("%s: ref %q can't be combined with other fields", label, name)
+		}
+		if b.doc.Components.RequestBodies[name] == nil {
+			return nil, fmt.Errorf("%s: references undeclared component request body %q; add it to openapiv3_document.components.request_bodies", label, name)
+		}
+		return &RequestBodyRef{Ref: "#/components/requestBodies/" + name}, nil
+	}
+	body, err := convertRequestBody(b, label, o)
+	if err != nil {
+		return nil, err
+	}
+	return &RequestBodyRef{Value: body}, nil
 }
 
 // requestBodySetsInlineFields reports whether o sets any field besides ref.

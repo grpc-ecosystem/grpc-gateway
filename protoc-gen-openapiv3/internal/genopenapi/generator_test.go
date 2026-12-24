@@ -1451,6 +1451,64 @@ func TestGenerate_NestedPathParam(t *testing.T) {
 	}
 }
 
+// TestGenerate_EquivalentPaths checks that bindings whose URL templates
+// differ only in parameter names share one path item. OpenAPI treats
+// /v1/things/{id} and /v1/things/{thing.id} as the same path, so emitting
+// both is invalid. A binding whose method is already taken on the shared
+// path keeps its own template.
+func TestGenerate_EquivalentPaths(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/equivalent_paths.prototext")
+	got := runGenerator(t, req)
+
+	var doc map[string]any
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	paths, _ := doc["paths"].(map[string]any)
+	var gotPaths []string
+	for p := range paths {
+		gotPaths = append(gotPaths, p)
+	}
+	slices.Sort(gotPaths)
+	if diff := cmp.Diff([]string{"/v1/things/{id}", "/v1/things/{key}"}, gotPaths); diff != "" {
+		t.Fatalf("paths mismatch (-want +got):\n%s", diff)
+	}
+
+	item, _ := paths["/v1/things/{id}"].(map[string]any)
+	for method, wantOpID := range map[string]string{
+		"get":    "ThingService_GetThing",
+		"patch":  "ThingService_UpdateThing",
+		"delete": "ThingService_DeleteThing",
+	} {
+		op, _ := item[method].(map[string]any)
+		if op == nil {
+			t.Errorf("expected %s operation under /v1/things/{id}, got: %v", method, item)
+			continue
+		}
+		if op["operationId"] != wantOpID {
+			t.Errorf("%s: want operationId %q, got %v", method, wantOpID, op["operationId"])
+		}
+		var pathParams []string
+		for _, p := range op["parameters"].([]any) {
+			m, _ := p.(map[string]any)
+			if m["in"] == "path" {
+				pathParams = append(pathParams, m["name"].(string))
+			}
+		}
+		if diff := cmp.Diff([]string{"id"}, pathParams); diff != "" {
+			t.Errorf("%s: path parameters mismatch (-want +got):\n%s", method, diff)
+		}
+	}
+
+	lookup, _ := paths["/v1/things/{key}"].(map[string]any)
+	if op, _ := lookup["get"].(map[string]any); op == nil || op["operationId"] != "ThingService_LookupThing" {
+		t.Errorf("expected LookupThing to keep /v1/things/{key}, got: %v", lookup)
+	}
+}
+
 // TestGenerate_MapQueryParams checks that a map field is only emitted as a
 // `name[key]` query parameter when the runtime can read its values from a
 // query string: scalars, enums and well-known types other than Any and
@@ -1571,6 +1629,68 @@ func TestGenerate_WKTObjectQueryParams(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, gotSchemas); diff != "" {
 		t.Errorf("query parameter schemas mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestGenerate_WKTRequestBody checks that a method taking a well-known type
+// with body: "*" describes the JSON form the runtime decodes, for example any
+// JSON object for google.protobuf.Struct, and not the fields of the message.
+func TestGenerate_WKTRequestBody(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/wkt_request_body.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Paths map[string]map[string]struct {
+			RequestBody json.RawMessage `json:"requestBody"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	for path, schema := range map[string]string{
+		"/v1/events": `{"type": "object"}`,
+		"/v1/time":   `{"type": "string", "format": "date-time"}`,
+		"/v1/name":   `{"type": "string"}`,
+	} {
+		assertJSONEqual(t, doc.Paths[path]["post"].RequestBody, []byte(`{
+			"required": true,
+			"content": {"application/json": {"schema": `+schema+`}}
+		}`))
+	}
+}
+
+// TestGenerate_AnyAndListValueQueryParams checks that google.protobuf.Any and
+// google.protobuf.ListValue query parameters are expanded into their fields.
+// The runtime can't read either from a single query value ("?detail={...}"
+// fails with "unsupported message type"), but it does set their fields one by
+// one ("?detail.typeUrl=...&tags.values=1"). Repeated ones are left out, like
+// other repeated messages.
+func TestGenerate_AnyAndListValueQueryParams(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/any_query_param.prototext")
+	got := runGenerator(t, req)
+
+	var doc map[string]any
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	op, _ := doc["paths"].(map[string]any)["/v1/reports"].(map[string]any)["get"].(map[string]any)
+	if op == nil {
+		t.Fatalf("expected GET /v1/reports operation, got: %v", doc["paths"])
+	}
+	var gotParams []string
+	for _, p := range op["parameters"].([]any) {
+		m, _ := p.(map[string]any)
+		gotParams = append(gotParams, m["in"].(string)+":"+m["name"].(string))
+	}
+	want := []string{"query:detail.typeUrl", "query:detail.value", "query:tags.values"}
+	if diff := cmp.Diff(want, gotParams); diff != "" {
+		t.Errorf("parameters mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -1818,9 +1938,10 @@ func TestGenerate_ServerStreaming(t *testing.T) {
 	}
 }
 
-// TestGenerate_HttpBodyResponse checks that methods returning
-// google.api.HttpBody describe the raw bytes the runtime writes: the data
-// field is the response body and content_type is its Content-Type, so the
+// TestGenerate_HttpBodyResponse checks that methods whose response body is a
+// google.api.HttpBody, either the response message itself or the field
+// selected by response_body, describe the raw bytes the runtime writes: the
+// data field is the response body and content_type is its Content-Type, so the
 // 200 response can be of any media type. This holds for every message of a
 // server stream as well.
 func TestGenerate_HttpBodyResponse(t *testing.T) {
@@ -1835,7 +1956,12 @@ func TestGenerate_HttpBodyResponse(t *testing.T) {
 	}
 
 	paths, _ := doc["paths"].(map[string]any)
-	for _, path := range []string{"/v1/media/{id}/thumbnail", "/v1/media/{id}:download"} {
+	for _, path := range []string{
+		"/v1/media/{id}/thumbnail",
+		"/v1/media/{id}:download",
+		"/v1/media/{id}/file",
+		"/v1/media/{id}/file:stream",
+	} {
 		get, _ := paths[path].(map[string]any)["get"].(map[string]any)
 		if get == nil {
 			t.Fatalf("expected GET operation under %s, got: %v", path, paths)
@@ -1849,6 +1975,48 @@ func TestGenerate_HttpBodyResponse(t *testing.T) {
 	schemas, _ := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	if _, ok := schemas["google.api.HttpBody"]; ok {
 		t.Errorf("component schema %q does not describe the response body and must not be emitted", "google.api.HttpBody")
+	}
+}
+
+// TestGenerate_HttpBodyJSONResponse checks the response_body selections that
+// involve google.api.HttpBody but that the runtime still writes as JSON: a
+// repeated HttpBody field, and a field of an HttpBody response, which keeps
+// the result/error wrapper in a stream.
+func TestGenerate_HttpBodyJSONResponse(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/http_body_json.prototext")
+	got := runGenerator(t, req)
+
+	var doc map[string]any
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	paths, _ := doc["paths"].(map[string]any)
+	for path, schema := range map[string]any{
+		"/v1/media/{id}/parts": map[string]any{
+			"type":  "array",
+			"items": map[string]any{"$ref": "#/components/schemas/google.api.HttpBody"},
+		},
+		"/v1/media/{id}/contentType": map[string]any{
+			"type":  "object",
+			"title": "Stream result of google.api.HttpBody",
+			"properties": map[string]any{
+				"result": map[string]any{"type": "string"},
+				"error":  map[string]any{"$ref": "#/components/schemas/google.rpc.Status"},
+			},
+		},
+	} {
+		get, _ := paths[path].(map[string]any)["get"].(map[string]any)
+		if get == nil {
+			t.Fatalf("expected GET operation under %s, got: %v", path, paths)
+		}
+		resp, _ := get["responses"].(map[string]any)["200"].(map[string]any)
+		want := map[string]any{"application/json": map[string]any{"schema": schema}}
+		if diff := cmp.Diff(want, resp["content"]); diff != "" {
+			t.Errorf("%s: 200 response content mismatch (-want +got):\n%s", path, diff)
+		}
 	}
 }
 
@@ -2958,4 +3126,369 @@ proto_file: {
 		t.Fatalf("expected path /v1/items/{id}, got %v", doc.Paths)
 	}
 	assertJSONEqual(t, doc.Tags, []byte(`[{"name": "PublicService"}]`))
+}
+
+func TestGenerate_ComponentLinks(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/component_links.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Components struct {
+			Links     json.RawMessage `json:"links"`
+			Responses json.RawMessage `json:"responses"`
+		} `json:"components"`
+		Paths map[string]map[string]struct {
+			Responses json.RawMessage `json:"responses"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	// Declared links are emitted even when nothing uses them.
+	assertJSONEqual(t, doc.Components.Links, []byte(`{
+		"GetUserById": {
+			"operationId": "UserService_GetUser",
+			"parameters": {"id": "$response.body#/id"},
+			"description": "The `+"`id`"+` in the response can be used to fetch the user."
+		},
+		"RenameUser": {
+			"operationId": "UserService_CreateUser",
+			"requestBody": "$response.body"
+		}
+	}`))
+	assertJSONEqual(t, doc.Components.Responses, []byte(`{
+		"UserCreated": {
+			"description": "The user was created.",
+			"links": {"GetUser": {"$ref": "#/components/links/GetUserById"}}
+		}
+	}`))
+	assertJSONEqual(t, doc.Paths["/v1/users"]["post"].Responses, []byte(`{
+		"default": {
+			"description": "An unexpected error response.",
+			"content": {"application/json": {"schema": {"$ref": "#/components/schemas/google.rpc.Status"}}}
+		},
+		"200": {
+			"description": "The new user.",
+			"content": {"application/json": {"schema": {"$ref": "#/components/schemas/lnk.v1.User"}}},
+			"links": {
+				"DeleteUser": {
+					"operationId": "UserService_DeleteUser",
+					"parameters": {"path.id": "$response.body#/id"}
+				},
+				"GetUser": {"$ref": "#/components/links/GetUserById"}
+			}
+		},
+		"201": {"$ref": "#/components/responses/UserCreated"}
+	}`))
+}
+
+func TestGenerate_LinkToUnknownOperation(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		mutate  func(doc *options.Document, op *options.Operation)
+		wantErr string
+	}{
+		{
+			name: "component link",
+			mutate: func(doc *options.Document, _ *options.Operation) {
+				doc.Components.Links["GetUserById"].OperationId = "UserService_Missing"
+			},
+			wantErr: `openapiv3 document components: links["GetUserById"]: operation_id "UserService_Missing" doesn't name an operation of this document`,
+		},
+		{
+			name: "response link",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Responses["200"].Links["DeleteUser"].OperationId = "UserService_Missing"
+			},
+			wantErr: `openapiv3 operation UserService.CreateUser: responses["200"].links["DeleteUser"]: operation_id "UserService_Missing" doesn't name an operation of this document`,
+		},
+		{
+			name: "component response link",
+			mutate: func(doc *options.Document, _ *options.Operation) {
+				doc.Components.Responses["UserCreated"].Links["GetUser"] = &options.Link{OperationId: "UserService_Missing"}
+			},
+			wantErr: `openapiv3 document components: responses["UserCreated"].links["GetUser"]: operation_id "UserService_Missing" doesn't name an operation of this document`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := loadRequest(t, "testdata/component_links.prototext")
+			file := req.GetProtoFile()[0]
+			doc := proto.GetExtension(file.GetOptions(), options.E_Openapiv3Document).(*options.Document)
+			op := proto.GetExtension(file.GetService()[0].GetMethod()[0].GetOptions(), options.E_Openapiv3Operation).(*options.Operation)
+			tc.mutate(doc, op)
+			gotErr := runGeneratorExpectError(t, req)
+			if !strings.Contains(gotErr, tc.wantErr) {
+				t.Errorf("error: want substring %q, got %q", tc.wantErr, gotErr)
+			}
+		})
+	}
+}
+
+func TestConvertResponseLinks_Errors(t *testing.T) {
+	t.Parallel()
+
+	components := map[string]*Link{
+		"GetUserById": {OperationID: "UserService_GetUser"},
+	}
+	cases := []struct {
+		name    string
+		links   map[string]*options.Link
+		wantErr string
+	}{
+		{
+			name:    "invalid name",
+			links:   map[string]*options.Link{"get user": {OperationId: "UserService_GetUser"}},
+			wantErr: `responses["200"].links["get user"]: name may only contain letters, digits`,
+		},
+		{
+			name:    "missing operation_id",
+			links:   map[string]*options.Link{"GetUser": {Description: "x"}},
+			wantErr: `responses["200"].links["GetUser"]: operation_id is required`,
+		},
+		{
+			name: "empty parameter name",
+			links: map[string]*options.Link{"GetUser": {
+				OperationId: "UserService_GetUser",
+				Parameters:  map[string]string{"": "$response.body#/id"},
+			}},
+			wantErr: `responses["200"].links["GetUser"].parameters: parameter name is empty`,
+		},
+		{
+			name:    "ref combined with other fields",
+			links:   map[string]*options.Link{"GetUser": {Ref: "GetUserById", Description: "x"}},
+			wantErr: `responses["200"].links["GetUser"]: ref "GetUserById" can't be combined with other fields`,
+		},
+		{
+			name:    "undeclared ref",
+			links:   map[string]*options.Link{"GetUser": {Ref: "Missing"}},
+			wantErr: `responses["200"].links["GetUser"]: references undeclared component link "Missing"; add it to openapiv3_document.components.links`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := convertResponseLinks(`responses["200"]`, tc.links, components)
+			if err == nil {
+				t.Fatalf("want error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error: want substring %q, got %q", tc.wantErr, err.Error())
+			}
+		})
+	}
+}
+
+func TestConvertComponentLinks_Errors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		links   map[string]*options.Link
+		wantErr string
+	}{
+		{
+			name:    "invalid name",
+			links:   map[string]*options.Link{"get/user": {OperationId: "UserService_GetUser"}},
+			wantErr: `links["get/user"]: name may only contain letters, digits`,
+		},
+		{
+			name:    "ref",
+			links:   map[string]*options.Link{"GetUser": {Ref: "Other"}},
+			wantErr: `links["GetUser"]: ref is not allowed on a component link`,
+		},
+		{
+			name:    "missing operation_id",
+			links:   map[string]*options.Link{"GetUser": {RequestBody: "$response.body"}},
+			wantErr: `links["GetUser"]: operation_id is required`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := convertComponentLinks(tc.links)
+			if err == nil {
+				t.Fatalf("want error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error: want substring %q, got %q", tc.wantErr, err.Error())
+			}
+		})
+	}
+}
+
+func TestGenerate_ComponentCallbacks(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/component_callbacks.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Components struct {
+			Callbacks json.RawMessage            `json:"callbacks"`
+			Schemas   map[string]json.RawMessage `json:"schemas"`
+		} `json:"components"`
+		Paths map[string]map[string]struct {
+			Callbacks json.RawMessage `json:"callbacks"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	assertJSONEqual(t, doc.Components.Callbacks, []byte(`{
+		"Cancelled": {
+			"{$request.body#/callbackUrl}/cancelled": {
+				"post": {
+					"requestBody": {"$ref": "#/components/requestBodies/EventBody"},
+					"responses": {"2XX": {"description": "The notice was received."}}
+				}
+			}
+		}
+	}`))
+	// Requests sharing an expression land in one path item.
+	assertJSONEqual(t, doc.Paths["/v1/subscriptions"]["post"].Callbacks, []byte(`{
+		"onCancel": {"$ref": "#/components/callbacks/Cancelled"},
+		"onEvent": {
+			"{$request.body#/callbackUrl}": {
+				"post": {
+					"summary": "Delivers an event.",
+					"requestBody": {
+						"content": {"application/json": {"schema": {"$ref": "#/components/schemas/cb.v1.Event"}}},
+						"required": true
+					},
+					"responses": {"204": {"description": "The event was received."}}
+				},
+				"head": {"description": "Checks that the URL is reachable."}
+			}
+		}
+	}`))
+	// Only callbacks use cb.v1.Event, so its schema comes from them.
+	if _, ok := doc.Components.Schemas["cb.v1.Event"]; !ok {
+		t.Errorf("components.schemas is missing cb.v1.Event: %s", got)
+	}
+}
+
+func TestGenerate_CallbackErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		mutate  func(doc *options.Document, op *options.Operation)
+		wantErr string
+	}{
+		{
+			name: "invalid name",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["on event"] = op.Callbacks["onEvent"]
+			},
+			wantErr: `openapiv3 operation EventService.Subscribe: callbacks["on event"]: name may only contain letters, digits`,
+		},
+		{
+			name: "no requests",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests = nil
+			},
+			wantErr: `callbacks["onEvent"]: requests is required`,
+		},
+		{
+			name: "ref combined with requests",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Ref = "Cancelled"
+			},
+			wantErr: `callbacks["onEvent"]: ref "Cancelled" can't be combined with requests`,
+		},
+		{
+			name: "undeclared ref",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onCancel"].Ref = "Missing"
+			},
+			wantErr: `callbacks["onCancel"]: references undeclared component callback "Missing"; add it to openapiv3_document.components.callbacks`,
+		},
+		{
+			name: "ref on component",
+			mutate: func(doc *options.Document, _ *options.Operation) {
+				doc.Components.Callbacks["Cancelled"].Ref = "Other"
+			},
+			wantErr: `openapiv3 document components: callbacks["Cancelled"]: ref is not allowed on a component callback`,
+		},
+		{
+			name: "missing expression",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[1].Expression = ""
+			},
+			wantErr: `callbacks["onEvent"].requests[1]: expression is required`,
+		},
+		{
+			name: "missing method",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[1].Method = ""
+			},
+			wantErr: `callbacks["onEvent"].requests[1]: method is required`,
+		},
+		{
+			name: "unknown method",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[1].Method = "REPORT"
+			},
+			wantErr: `callbacks["onEvent"].requests[1]: method "REPORT" isn't one OpenAPI can describe`,
+		},
+		{
+			name: "same method and expression twice",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[1].Method = "POST"
+			},
+			wantErr: `callbacks["onEvent"].requests[1]: another request already uses POST "{$request.body#/callbackUrl}"`,
+		},
+		{
+			name: "request body without messages",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[0].RequestBody = &options.RequestBody{Description: "x"}
+			},
+			wantErr: `callbacks["onEvent"].requests[0].request_body: messages is required`,
+		},
+		{
+			name: "undeclared request body ref",
+			mutate: func(doc *options.Document, _ *options.Operation) {
+				doc.Components.Callbacks["Cancelled"].Requests[0].RequestBody.Ref = "Missing"
+			},
+			wantErr: `callbacks["Cancelled"].requests[0].request_body: references undeclared component request body "Missing"`,
+		},
+		{
+			name: "invalid response code",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[0].Responses["ok"] = &options.Response{Description: "x"}
+			},
+			wantErr: `callbacks["onEvent"].requests[0].responses: key "ok" must be an HTTP status code`,
+		},
+		{
+			name: "response link to unknown operation",
+			mutate: func(_ *options.Document, op *options.Operation) {
+				op.Callbacks["onEvent"].Requests[0].Responses["204"].Links = map[string]*options.Link{
+					"Next": {OperationId: "EventService_Missing"},
+				}
+			},
+			wantErr: `openapiv3 operation EventService.Subscribe: callbacks["onEvent"].requests[0]: responses["204"].links["Next"]: operation_id "EventService_Missing" doesn't name an operation of this document`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := loadRequest(t, "testdata/component_callbacks.prototext")
+			file := req.GetProtoFile()[0]
+			doc := proto.GetExtension(file.GetOptions(), options.E_Openapiv3Document).(*options.Document)
+			op := proto.GetExtension(file.GetService()[0].GetMethod()[0].GetOptions(), options.E_Openapiv3Operation).(*options.Operation)
+			tc.mutate(doc, op)
+			gotErr := runGeneratorExpectError(t, req)
+			if !strings.Contains(gotErr, tc.wantErr) {
+				t.Errorf("error: want substring %q, got %q", tc.wantErr, gotErr)
+			}
+		})
+	}
 }

@@ -3,6 +3,7 @@ package runtime_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -196,6 +197,90 @@ func TestForwardResponseStream(t *testing.T) {
 	}
 }
 
+func TestForwardResponseStreamErrorWithUnknownDetails(t *testing.T) {
+	const errorChunk = `{"error":{"code":8,"message":"quota exceeded"}}` + "\n"
+	for _, tt := range []struct {
+		name       string
+		msgs       []string
+		statusCode int
+		want       string
+	}{
+		{name: "first", statusCode: http.StatusTooManyRequests, want: errorChunk},
+		{name: "after a message", msgs: []string{"One"}, statusCode: http.StatusOK, want: `{"result":{"id":"One"}}` + "\n" + errorChunk},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+			req := httptest.NewRequest("GET", "/", nil)
+			resp := httptest.NewRecorder()
+			msgs := tt.msgs
+			recv := func() (proto.Message, error) {
+				if len(msgs) == 0 {
+					return nil, quotaExceeded("example.Unknown").Err()
+				}
+				id := msgs[0]
+				msgs = msgs[1:]
+				return &pb.SimpleMessage{Id: id}, nil
+			}
+
+			runtime.ForwardResponseStream(ctx, runtime.NewServeMux(), &runtime.JSONPb{}, resp, req, recv)
+
+			if resp.Code != tt.statusCode {
+				t.Errorf("StatusCode %d want %d", resp.Code, tt.statusCode)
+			}
+			if got := resp.Body.String(); got != tt.want {
+				t.Errorf("ForwardResponseStream() = %q want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// nonFlushingResponseWriter hides the Flush method of the wrapped
+// http.ResponseWriter and has no Unwrap method, so flushing it with
+// http.ResponseController returns http.ErrNotSupported.
+type nonFlushingResponseWriter struct {
+	http.ResponseWriter
+}
+
+func TestForwardResponseStreamFlushNotSupported(t *testing.T) {
+	var calls int
+	recv := func() (proto.Message, error) {
+		calls++
+		switch calls {
+		case 1:
+			return &pb.SimpleMessage{Id: "One"}, nil
+		case 2:
+			return &pb.SimpleMessage{Id: "Two"}, nil
+		default:
+			return nil, io.EOF
+		}
+	}
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+	marshaler := &runtime.JSONPb{}
+	req := httptest.NewRequest("GET", "http://example.com/foo", nil)
+	resp := httptest.NewRecorder()
+
+	runtime.ForwardResponseStream(ctx, runtime.NewServeMux(), marshaler, nonFlushingResponseWriter{resp}, req, recv)
+
+	if calls != 1 {
+		t.Errorf("recv() called %d times, want 1", calls)
+	}
+	result, err := marshaler.Marshal(map[string]interface{}{"result": &pb.SimpleMessage{Id: "One"}})
+	if err != nil {
+		t.Fatalf("marshaler.Marshal() failed %v", err)
+	}
+	errChunk, err := marshaler.Marshal(map[string]proto.Message{
+		"error": status.New(codes.Internal, "unexpected type of web server").Proto(),
+	})
+	if err != nil {
+		t.Fatalf("marshaler.Marshal() failed %v", err)
+	}
+	delimiter := marshaler.Delimiter()
+	want := string(result) + string(delimiter) + string(errChunk) + string(delimiter)
+	if body := resp.Body.String(); body != want {
+		t.Errorf("ForwardResponseStream() = %q want %q", body, want)
+	}
+}
+
 // A custom marshaler implementation, that doesn't implement the delimited interface
 type CustomMarshaler struct {
 	m *runtime.JSONPb
@@ -324,6 +409,105 @@ func TestForwardResponseStreamCustomMarshaler(t *testing.T) {
 
 			if string(body) != string(want) {
 				t.Errorf("ForwardResponseStream() = \"%s\" want \"%s\"", body, want)
+			}
+		})
+	}
+}
+
+// delimitedStreamMarshaler implements Marshaler, but with the addition of a
+// custom Delimiter and StreamContentType.
+type delimitedStreamMarshaler struct {
+	runtime.Marshaler
+}
+
+func (delimitedStreamMarshaler) Delimiter() []byte                    { return []byte("|") }
+func (delimitedStreamMarshaler) StreamContentType(interface{}) string { return "Stream-Content-Type" }
+
+func TestForwardResponseStreamFirstErrorContentType(t *testing.T) {
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+	marshaler := delimitedStreamMarshaler{&runtime.JSONPb{}}
+	st := status.New(codes.InvalidArgument, "invalid")
+	recv := func() (proto.Message, error) { return nil, st.Err() }
+	req := httptest.NewRequest("GET", "/", nil)
+	resp := httptest.NewRecorder()
+
+	runtime.ForwardResponseStream(ctx, runtime.NewServeMux(), marshaler, resp, req, recv)
+
+	res := resp.Result()
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("StatusCode %d want %d", res.StatusCode, http.StatusBadRequest)
+	}
+	if got := res.Header.Get("Content-Type"); got != "Stream-Content-Type" {
+		t.Errorf("Content-Type %q want Stream-Content-Type", got)
+	}
+	chunk, err := marshaler.Marshal(map[string]proto.Message{"error": st.Proto()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := resp.Body.String(), string(chunk)+string(marshaler.Delimiter()); got != want {
+		t.Errorf("ForwardResponseStream() = %q want %q", got, want)
+	}
+}
+
+func TestForwardResponseStreamHTTPBodyMarshaler(t *testing.T) {
+	tests := []struct {
+		name            string
+		marshaler       runtime.Marshaler
+		msgs            []proto.Message
+		wantContentType string
+		wantBody        string
+	}{{
+		name:            "wrapped_delimited_stream_content_type",
+		marshaler:       &runtime.HTTPBodyMarshaler{Marshaler: delimitedStreamMarshaler{&runtime.JSONPb{}}},
+		msgs:            []proto.Message{&pb.SimpleMessage{Id: "One"}, &pb.SimpleMessage{Id: "Two"}},
+		wantContentType: "Stream-Content-Type",
+		wantBody:        `{"result":{"id":"One"}}|{"result":{"id":"Two"}}|`,
+	}, {
+		name:            "wrapped_plain",
+		marshaler:       &runtime.HTTPBodyMarshaler{Marshaler: &CustomMarshaler{&runtime.JSONPb{}}},
+		msgs:            []proto.Message{&pb.SimpleMessage{Id: "One"}, &pb.SimpleMessage{Id: "Two"}},
+		wantContentType: "Custom-Content-Type",
+		wantBody:        "{\"result\":{\"id\":\"One\"}}\n{\"result\":{\"id\":\"Two\"}}\n",
+	}, {
+		name:            "http_body",
+		marshaler:       &runtime.HTTPBodyMarshaler{Marshaler: delimitedStreamMarshaler{&runtime.JSONPb{}}},
+		msgs:            []proto.Message{&httpbody.HttpBody{ContentType: "text/csv", Data: []byte("a,b")}},
+		wantContentType: "text/csv",
+		wantBody:        "a,b|",
+	}, {
+		name:      "response_body_http_body",
+		marshaler: &runtime.HTTPBodyMarshaler{Marshaler: delimitedStreamMarshaler{&runtime.JSONPb{}}},
+		msgs: []proto.Message{
+			fakeHTTPBodyResponseWrapper{Message: &pb.SimpleMessage{Id: "One"}, body: &httpbody.HttpBody{ContentType: "text/csv", Data: []byte("a,b")}},
+			fakeHTTPBodyResponseWrapper{Message: &pb.SimpleMessage{Id: "Two"}, body: &httpbody.HttpBody{ContentType: "text/csv", Data: []byte("c,d")}},
+		},
+		wantContentType: "text/csv",
+		wantBody:        "a,b|c,d|",
+	}}
+
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msgs := tt.msgs
+			recv := func() (proto.Message, error) {
+				if len(msgs) == 0 {
+					return nil, io.EOF
+				}
+				msg := msgs[0]
+				msgs = msgs[1:]
+				return msg, nil
+			}
+			req := httptest.NewRequest("GET", "http://example.com/foo", nil)
+			resp := httptest.NewRecorder()
+
+			runtime.ForwardResponseStream(ctx, runtime.NewServeMux(), tt.marshaler, resp, req, recv)
+
+			if got := resp.Header().Get("Content-Type"); got != tt.wantContentType {
+				t.Errorf("Content-Type %q want %q", got, tt.wantContentType)
+			}
+			if got := resp.Body.String(); got != tt.wantBody {
+				t.Errorf("ForwardResponseStream() = %q want %q", got, tt.wantBody)
 			}
 		})
 	}
@@ -701,6 +885,40 @@ func TestOutgoingHeaderMatcherWithContentLength(t *testing.T) {
 	}
 }
 
+func TestForwardResponseTrailerNegotiation(t *testing.T) {
+	t.Parallel()
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{
+		TrailerMD: metadata.Pairs("foo", "bar"),
+	})
+	mux := runtime.NewServeMux()
+	for _, tc := range []struct {
+		name string
+		te   []string
+		want string
+	}{
+		{"second field line", []string{"gzip", "Trailers"}, "bar"},
+		{"mixed list", []string{"gzip,\tTRAILERS , deflate"}, "bar"},
+		{"different coding", []string{"x-trailers"}, ""},
+		{"parameter value", []string{"gzip;name=trailers"}, ""},
+		{"quoted commas", []string{`gzip;name="a,trailers,b"`}, ""},
+		{"after escaped quote", []string{`gzip;name="a\",b", trailers`}, "bar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, value := range tc.te {
+				req.Header.Add("TE", value)
+			}
+			rec := httptest.NewRecorder()
+			runtime.ForwardResponseMessage(ctx, mux, &runtime.JSONPb{}, rec, req, &pb.SimpleMessage{})
+			res := rec.Result()
+			defer res.Body.Close()
+			if got := res.Trailer.Get("Grpc-Trailer-Foo"); got != tc.want {
+				t.Errorf("TE %q: got trailer %q, want %q", tc.te, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestOutgoingTrailerMatcher(t *testing.T) {
 	t.Parallel()
 	msg := &pb.SimpleMessage{Id: "foo"}
@@ -917,6 +1135,50 @@ func TestForwardResponseBinaryMetadata(t *testing.T) {
 				if want := []string{"plain"}; !reflect.DeepEqual(got.header[textKey], want) {
 					t.Errorf("%s %s = %q, want %q", got.kind, textKey, got.header[textKey], want)
 				}
+			}
+		})
+	}
+}
+
+func TestForwardResponseErrorKeepsSingleServerMetadataHeaders(t *testing.T) {
+	t.Parallel()
+	failOption := func(context.Context, http.ResponseWriter, proto.Message) error {
+		return errors.New("forward response option failed")
+	}
+	want := []string{"bar", "baz"}
+	for _, tc := range []struct {
+		name    string
+		forward func(ctx context.Context, mux *runtime.ServeMux, w http.ResponseWriter, req *http.Request)
+	}{
+		{
+			name: "message",
+			forward: func(ctx context.Context, mux *runtime.ServeMux, w http.ResponseWriter, req *http.Request) {
+				runtime.ForwardResponseMessage(ctx, mux, &runtime.JSONPb{}, w, req, &pb.SimpleMessage{Id: "foo"}, failOption)
+			},
+		},
+		{
+			name: "stream",
+			forward: func(ctx context.Context, mux *runtime.ServeMux, w http.ResponseWriter, req *http.Request) {
+				recv := func() (proto.Message, error) { return nil, io.EOF }
+				runtime.ForwardResponseStream(ctx, mux, &runtime.JSONPb{}, w, req, recv, failOption)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := runtime.NewServerMetadataContext(t.Context(), runtime.ServerMetadata{
+				HeaderMD: metadata.Pairs("foo", "bar", "foo", "baz"),
+			})
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/foo", nil)
+			rec := httptest.NewRecorder()
+
+			tc.forward(ctx, runtime.NewServeMux(), rec, req)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Errorf("StatusCode = %d, want %d", rec.Code, http.StatusInternalServerError)
+			}
+			if got := rec.Result().Header.Values("Grpc-Metadata-Foo"); !reflect.DeepEqual(got, want) {
+				t.Errorf("Grpc-Metadata-Foo = %q, want %q", got, want)
 			}
 		})
 	}

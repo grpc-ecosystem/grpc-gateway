@@ -89,6 +89,20 @@ func BenchmarkPopulateQueryParameters(b *testing.B) {
 	}
 }
 
+// sameError reports whether got and want carry the same message, treating the
+// two spaces protobuf-go uses in the "proto:" prefix of its own errors as
+// equal. protobuf-go picks between U+0020 and U+00A0 from a hash of the binary
+// deliberately, to discourage comparing its errors as strings; an expectation
+// below that quotes an error from protojson would otherwise pass under one
+// build and fail under another.
+func sameError(got, want error) bool {
+	if got == nil || want == nil {
+		return got == nil && want == nil
+	}
+	unstableSpace := strings.NewReplacer("\u00a0", " ")
+	return unstableSpace.Replace(got.Error()) == unstableSpace.Replace(want.Error())
+}
+
 func TestPopulateParameters(t *testing.T) {
 	timeT := time.Date(2016, time.December, 15, 12, 23, 32, 49, time.UTC)
 	timeStr := timeT.Format(time.RFC3339Nano)
@@ -463,7 +477,7 @@ func TestPopulateParameters(t *testing.T) {
 			},
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
-			wanterr: errors.New(`parsing field "timestamp_value": parsing time "null" as "2006-01-02T15:04:05.999999999Z07:00": cannot parse "null" as "2006"`),
+			wanterr: errors.New("parsing field \"timestamp_value\": proto: (line 1:1): invalid google.protobuf.Timestamp value \"null\""),
 		},
 		{
 			// Error on "null"
@@ -496,13 +510,57 @@ func TestPopulateParameters(t *testing.T) {
 			},
 		},
 		{
-			// Durations beyond the protobuf range are still rejected
+			// A fraction of a second finer than a nanosecond cannot be carried
+			// by a Duration, and a body is refused it, so a query parameter is
+			// too, rather than arriving as a zero duration.
+			values: url.Values{
+				"durationValue": {"0.0000000001s"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New("parsing field \"duration_value\": proto: (line 1:1): invalid google.protobuf.Duration value \"0.0000000001s\""),
+		},
+		{
+			// The tenth digit is refused even where it changes nothing, as in a
+			// body, since the value is no longer one protojson writes.
+			values: url.Values{
+				"durationValue": {"1.0000000000s"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New("parsing field \"duration_value\": proto: (line 1:1): invalid google.protobuf.Duration value \"1.0000000000s\""),
+		},
+		{
+			// The unit suffixes time.ParseDuration takes still work: they are
+			// not the protobuf JSON form, so protojson never sees them.
+			values: url.Values{
+				"durationValue": {"1h"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				DurationValue: &durationpb.Duration{Seconds: 3600},
+			},
+		},
+		{
+			// Including the ones that end in "s" behind a unit letter.
+			values: url.Values{
+				"durationValue": {"100ms"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				DurationValue: &durationpb.Duration{Nanos: 100000000},
+			},
+		},
+		{
+			// Durations beyond the protobuf range are still rejected, and say
+			// so: the value is a well-formed number of seconds, so the old
+			// "invalid duration" named the wrong fault.
 			values: url.Values{
 				"durationValue": {"315576000001s"},
 			},
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
-			wanterr: errors.New(`parsing field "duration_value": time: invalid duration "315576000001s"`),
+			wanterr: errors.New("parsing field \"duration_value\": proto: (line 1:1): google.protobuf.Duration value out of range: \"315576000001s\""),
 		},
 		{
 			// Don't allow setting a oneof more than once
@@ -544,6 +602,107 @@ func TestPopulateParameters(t *testing.T) {
 			wanterr: errors.New("too many values for field \"uint64_value\": 1, 2"),
 		},
 		{
+			// Bind the JSON number forms of an integer that protojson accepts in
+			// a request body: an exponent, a fraction the exponent absorbs, a
+			// trailing zero fraction, and negative zero for an unsigned field.
+			values: url.Values{
+				"int32_value":           {"1e2"},
+				"int64_value":           {"5.0"},
+				"uint32_value":          {"-0"},
+				"uint64_value":          {"1.5e1"},
+				"enum_value":            {"1e0"},
+				"wrapper_int32_value":   {"1E2"},
+				"wrapper_u_int64_value": {"1230e-1"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				Int32Value:         100,
+				Int64Value:         5,
+				Uint32Value:        0,
+				Uint64Value:        15,
+				EnumValue:          examplepb.EnumValue_Y,
+				WrapperInt32Value:  wrapperspb.Int32(100),
+				WrapperUInt64Value: wrapperspb.UInt64(123),
+			},
+		},
+		{
+			// A JSON number that is not integral is still rejected, for all that
+			// an exponent form now binds.
+			values: url.Values{
+				"int32_value": {"2.1"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "int32_value": strconv.ParseInt: parsing "2.1": invalid syntax`),
+		},
+		{
+			// An exponent form out of range for the field is rejected rather
+			// than rounded into range through a float64.
+			values: url.Values{
+				"int32_value": {"2.147483648e9"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "int32_value": strconv.ParseInt: parsing "2147483648": value out of range`),
+		},
+		{
+			// Reject a leading plus on an integer; proto3 JSON requires a JSON
+			// number, which allows only a leading minus.
+			values: url.Values{
+				"int64_value": {"+1"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "int64_value": invalid syntax "+1"`),
+		},
+		{
+			// Reject leading zeroes on an integer; a JSON number's integer part
+			// is a single zero or a non-zero digit followed by any digits.
+			values: url.Values{
+				"uint32_value": {"010"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "uint32_value": invalid syntax "010"`),
+		},
+		{
+			// An integer map key is a JSON object member name, not a JSON
+			// number: protojson reads it with strconv.ParseInt, so a leading
+			// plus and leading zeroes are valid in a key where they are not
+			// valid in a value.
+			values: url.Values{
+				"map_value3[+1]":  {"a"},
+				"map_value5[-01]": {"b"},
+				"map_value9[010]": {"c"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				MapValue3: map[int32]string{1: "a"},
+				MapValue5: map[int64]string{-1: "b"},
+				MapValue9: map[uint64]string{10: "c"},
+			},
+		},
+		{
+			// Conversely an exponent form is not valid in a key, for all that
+			// it is valid in a value.
+			values: url.Values{
+				"map_value3[1e0]": {"a"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing map key "map_value3": strconv.ParseInt: parsing "1e0": invalid syntax`),
+		},
+		{
+			// Nor is negative zero valid in an unsigned key, for all that it is
+			// valid in an unsigned value.
+			values: url.Values{
+				"map_value7[-0]": {"a"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing map key "map_value7": strconv.ParseUint: parsing "-0": invalid syntax`),
+		},
+		{
 			// Error when dereferencing a list of messages
 			values: url.Values{
 				"repeated_message.value": {"1"},
@@ -553,12 +712,35 @@ func TestPopulateParameters(t *testing.T) {
 			wanterr: errors.New("invalid path: \"repeated_message\" is not a message"),
 		},
 		{
+			// A fraction of a second past the ninth digit cannot be carried by a
+			// Timestamp, and a body is refused it, so a query parameter is too,
+			// rather than arriving with the digit silently dropped.
+			values: url.Values{
+				"timestampValue": {"2024-01-02T03:04:05.1234567890Z"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New("parsing field \"timestamp_value\": proto: (line 1:1): invalid google.protobuf.Timestamp value \"2024-01-02T03:04:05.1234567890Z\""),
+		},
+		{
+			// Nine digits are carried whole.
+			values: url.Values{
+				"timestampValue": {"2024-01-02T03:04:05.123456789Z"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				TimestampValue: &timestamppb.Timestamp{Seconds: 1704164645, Nanos: 123456789},
+			},
+		},
+		{
+			// A year before 0001 is out of the Timestamp range, reported now by
+			// protojson, so a body and a query parameter name it the same way.
 			values: url.Values{
 				"timestampValue": {"0000-01-01T00:00:00.00Z"},
 			},
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
-			wanterr: errors.New(`parsing field "timestamp_value": 0000-01-01T00:00:00.00Z before 0001-01-01`),
+			wanterr: errors.New("parsing field \"timestamp_value\": proto: (line 1:1): google.protobuf.Timestamp value out of range: \"0000-01-01T00:00:00.00Z\""),
 		},
 		{
 			// Reject numeric enum values outside the int32 range instead of
@@ -589,6 +771,55 @@ func TestPopulateParameters(t *testing.T) {
 			filter:  utilities.NewDoubleArray(nil),
 			want:    &examplepb.Proto3Message{},
 			wanterr: errors.New(`parsing field "float_value": invalid syntax "Inf"`),
+		},
+		{
+			// Reject a leading plus; proto3 JSON requires a JSON number, which
+			// allows only a leading minus.
+			values: url.Values{
+				"double_value": {"+1.5"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "double_value": invalid syntax "+1.5"`),
+		},
+		{
+			// Reject a bare leading point; a JSON number needs an integer part.
+			values: url.Values{
+				"double_value": {".5"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "double_value": invalid syntax ".5"`),
+		},
+		{
+			// Reject a trailing point; a JSON number needs at least one digit
+			// after the point.
+			values: url.Values{
+				"float_value": {"5."},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "float_value": invalid syntax "5."`),
+		},
+		{
+			// Reject leading zeroes; a JSON number's integer part is either a
+			// single zero or starts with a non-zero digit.
+			values: url.Values{
+				"double_value": {"01"},
+			},
+			filter:  utilities.NewDoubleArray(nil),
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "double_value": invalid syntax "01"`),
+		},
+		{
+			// A plain JSON number still binds, exponent and all.
+			values: url.Values{
+				"double_value": {"-1.5e2"},
+			},
+			filter: utilities.NewDoubleArray(nil),
+			want: &examplepb.Proto3Message{
+				DoubleValue: -150,
+			},
 		},
 		{
 			// Reject the map syntax on a repeated field instead of binding the
@@ -637,7 +868,7 @@ func TestPopulateParameters(t *testing.T) {
 			msg := spec.want.ProtoReflect().New().Interface()
 			err := runtime.PopulateQueryParameters(msg, spec.values, spec.filter)
 			if spec.wanterr != nil {
-				if err == nil || err.Error() != spec.wanterr.Error() {
+				if !sameError(err, spec.wanterr) {
 					t.Errorf("runtime.PopulateQueryParameters(msg, %v, %v) failed with %q; want error %q", spec.values, spec.filter, err, spec.wanterr)
 				}
 				return
@@ -693,7 +924,7 @@ func TestPopulateParametersEmptyMessage(t *testing.T) {
 			msg := spec.want.ProtoReflect().New().Interface()
 			err := runtime.PopulateQueryParameters(msg, spec.values, utilities.NewDoubleArray(nil))
 			if spec.wanterr != nil {
-				if err == nil || err.Error() != spec.wanterr.Error() {
+				if !sameError(err, spec.wanterr) {
 					t.Errorf("runtime.PopulateQueryParameters(msg, %v, _) failed with %q; want error %q", spec.values, err, spec.wanterr)
 				}
 				return
@@ -712,9 +943,10 @@ func TestPopulateParametersEmptyMessage(t *testing.T) {
 
 func TestPopulateParametersFieldMask(t *testing.T) {
 	for _, spec := range []struct {
-		name   string
-		values url.Values
-		want   proto.Message
+		name    string
+		values  url.Values
+		want    proto.Message
+		wanterr error
 	}{
 		{
 			name:   "paths",
@@ -758,10 +990,123 @@ func TestPopulateParametersFieldMask(t *testing.T) {
 				FieldmaskValue: &field_mask.FieldMask{},
 			},
 		},
+		{
+			// A blank value holds no path, as it does in a request body, rather
+			// than one path that is a space.
+			name:   "whitespace-only value",
+			values: url.Values{"fieldmask_value": {" "}},
+			want: &examplepb.Proto3Message{
+				FieldmaskValue: &field_mask.FieldMask{},
+			},
+		},
+		{
+			name:   "surrounding whitespace is trimmed",
+			values: url.Values{"fieldmask_value": {" float_value,double_value "}},
+			want: &examplepb.Proto3Message{
+				FieldmaskValue: &field_mask.FieldMask{Paths: []string{"float_value", "double_value"}},
+			},
+		},
+		{
+			// Only the value as a whole is trimmed, which is what protojson
+			// does. A space next to a separator is part of the path beside it,
+			// and makes that path invalid here as it does in a request body.
+			name:    "a space after a separator",
+			values:  url.Values{"fieldmask_value": {"float_value, double_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: " double_value"`),
+		},
+		{
+			name:    "a space before a separator",
+			values:  url.Values{"fieldmask_value": {"float_value ,double_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "float_value "`),
+		},
+		{
+			// An empty path would reach the backend in a mask the same request
+			// would be refused for in its body.
+			name:    "an empty path between separators",
+			values:  url.Values{"fieldmask_value": {"float_value,,double_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: ""`),
+		},
+		{
+			name:    "an empty trailing path",
+			values:  url.Values{"fieldmask_value": {"float_value,"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: ""`),
+		},
+		{
+			name:    "an empty path segment",
+			values:  url.Values{"fieldmask_value": {"nested_field..inner_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "nested_field..inner_value"`),
+		},
+		{
+			name:    "a path carrying a space",
+			values:  url.Values{"fieldmask_value": {"float value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "float value"`),
+		},
+		{
+			name:    "a path carrying punctuation",
+			values:  url.Values{"fieldmask_value": {"float-value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "float-value"`),
+		},
+		{
+			name:    "a path starting with a digit",
+			values:  url.Values{"fieldmask_value": {"1float_value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "1float_value"`),
+		},
+		{
+			name:   "a wildcard",
+			values: url.Values{"fieldmask_value": {"*"}},
+			want: &examplepb.Proto3Message{
+				FieldmaskValue: &field_mask.FieldMask{Paths: []string{"*"}},
+			},
+		},
+		{
+			name:   "a wildcard between paths",
+			values: url.Values{"fieldmask_value": {"floatValue,*,double_value"}},
+			want: &examplepb.Proto3Message{
+				FieldmaskValue: &field_mask.FieldMask{Paths: []string{"float_value", "*", "double_value"}},
+			},
+		},
+		{
+			name:    "an invalid path after a wildcard",
+			values:  url.Values{"fieldmask_value": {"*,float value"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "float value"`),
+		},
+		{
+			name:    "a space before a wildcard",
+			values:  url.Values{"fieldmask_value": {"float_value, *"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: " *"`),
+		},
+		{
+			name:    "a double wildcard",
+			values:  url.Values{"fieldmask_value": {"**"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "**"`),
+		},
+		{
+			name:    "a wildcard path segment",
+			values:  url.Values{"fieldmask_value": {"nested_field.*"}},
+			want:    &examplepb.Proto3Message{},
+			wanterr: errors.New(`parsing field "fieldmask_value": google.protobuf.FieldMask.paths contains invalid path: "nested_field.*"`),
+		},
 	} {
 		t.Run(spec.name, func(t *testing.T) {
 			msg := spec.want.ProtoReflect().New().Interface()
 			err := runtime.PopulateQueryParameters(msg, spec.values, utilities.NewDoubleArray(nil))
+			if spec.wanterr != nil {
+				if err == nil || err.Error() != spec.wanterr.Error() {
+					t.Errorf("runtime.PopulateQueryParameters(msg, %v, _) failed with %q; want error %q", spec.values, err, spec.wanterr)
+				}
+				return
+			}
 			if err != nil {
 				t.Errorf("runtime.PopulateQueryParameters(msg, %v, _) failed with %v; want success", spec.values, err)
 				return
