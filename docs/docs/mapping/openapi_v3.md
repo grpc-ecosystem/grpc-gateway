@@ -273,6 +273,11 @@ service BookService {
   type. Maps whose values are messages are left out, since the runtime can't
   read those from a query string. Well-known types are the exception, apart
   from `google.protobuf.Any` and `google.protobuf.ListValue`.
+- An `openapiv3_field` annotation also applies to the path and query
+  parameters generated from the field. The parameter of a map field holds one
+  value, so only the keywords for map values apply to its schema. The schema is
+  left alone when the parameter's value isn't the field's: a wildcard of a
+  template like `{name=shelves/*}`, or a `Struct` or `Empty` sent as text.
 
 #### Header and cookie parameters
 

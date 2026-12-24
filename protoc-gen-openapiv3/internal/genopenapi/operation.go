@@ -120,6 +120,11 @@ func buildParameters(b *schemaBuilder, m *descriptor.Method, binding *descriptor
 		if desc := fieldComments(b.reg, proto.Target); desc != "" {
 			param.Description = desc
 		}
+		scope := wholeFieldValue
+		if pp.partial {
+			scope = partialFieldValue
+		}
+		applyParameterAnnotation(param, proto.Target, scope)
 		params = append(params, &ParameterRef{Value: param})
 	}
 
@@ -180,7 +185,8 @@ func buildParameters(b *schemaBuilder, m *descriptor.Method, binding *descriptor
 // emitted as path parameters, so they are skipped.
 func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, parentDeprecated bool, pathParams []descriptor.Parameter, cycle *queryCycleChecker) []*ParameterRef {
 	name := prefix + jsonName(field)
-	deprecated := parentDeprecated || fieldDeprecated(field)
+	ann, _ := fieldSchemaAnnotation(field)
+	deprecated := parentDeprecated || fieldDeprecated(field) || ann.GetDeprecated()
 
 	if field.GetType() == descriptorpb.FieldDescriptorProto_TYPE_MESSAGE &&
 		!isQueryValueMessage(field.GetTypeName()) {
@@ -247,6 +253,11 @@ func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, 
 	if deprecated {
 		param.Deprecated = true
 	}
+	scope := wholeFieldValue
+	if isTextQueryMessage(field.GetTypeName()) {
+		scope = partialFieldValue
+	}
+	applyParameterAnnotation(param, field, scope)
 	return []*ParameterRef{{Value: param}}
 }
 
@@ -298,17 +309,76 @@ func mapQueryParameter(b *schemaBuilder, field *descriptor.Field, name string, d
 	if deprecated {
 		param.Deprecated = true
 	}
+	scope := mapEntryValue
+	if isTextQueryMessage(valueField.GetTypeName()) {
+		scope = partialFieldValue
+	}
+	applyParameterAnnotation(param, field, scope)
 	return []*ParameterRef{{Value: param}}
 }
 
+// parameterScope describes how the value of a parameter relates to the value
+// of the field it was generated from.
+type parameterScope int
+
+const (
+	// wholeFieldValue is a parameter with the same value and schema as the
+	// field.
+	wholeFieldValue parameterScope = iota
+	// mapEntryValue is a parameter that holds one value of a map field.
+	mapEntryValue
+	// partialFieldValue is a parameter whose value differs from the field's: a
+	// segment of a path template like {name=shelves/*}, or a message sent as
+	// text (see isTextQueryMessage).
+	partialFieldValue
+)
+
+// applyParameterAnnotation applies the openapiv3_field annotation of field to
+// a path or query parameter generated from it. description and deprecated go on
+// the parameter itself, and the other keywords on its schema as far as they
+// describe the parameter's value: all of them for wholeFieldValue, the value
+// validation keywords for mapEntryValue, and none for partialFieldValue.
+func applyParameterAnnotation(param *Parameter, field *descriptor.Field, scope parameterScope) {
+	ann, ok := fieldSchemaAnnotation(field)
+	if !ok {
+		return
+	}
+	if desc := ann.GetDescription(); desc != "" {
+		param.Description = desc
+	}
+	param.Deprecated = param.Deprecated || ann.GetDeprecated()
+
+	ann = withoutSchemaFields(checkedValidationAnnotation(field, ann), "deprecated")
+	switch scope {
+	case wholeFieldValue:
+		if param.Schema.Ref != "" {
+			if !annotationNeedsSchemaBody(ann) {
+				return
+			}
+			wrapped := &Schema{AllOf: []*SchemaOrRef{{Ref: param.Schema.Ref}}}
+			applySchemaBodyOverride(wrapped, ann)
+			applyValueValidation(wrapped, ann)
+			param.Schema = &SchemaOrRef{Value: wrapped}
+			return
+		}
+		applySchemaBodyOverride(param.Schema.Value, ann)
+		applyFieldValidation(param.Schema.Value, field, ann)
+	case mapEntryValue:
+		param.Schema = withValueValidation(param.Schema, ann)
+	}
+}
+
+// isTextQueryMessage reports whether typeName is an object in a body but text
+// in the query string: the runtime reads a google.protobuf.Struct from its JSON
+// encoding, and a google.protobuf.Empty from an empty value or {}.
+func isTextQueryMessage(typeName string) bool {
+	return typeName == ".google.protobuf.Struct" || typeName == ".google.protobuf.Empty"
+}
+
 // queryValueSchema returns the schema of a query parameter value for field.
-// google.protobuf.Struct and google.protobuf.Empty are objects in a body, but
-// the runtime reads them from the query string as text: a Struct as its JSON
-// encoding, and an Empty as an empty value or {}. Their parameters are typed
-// as strings.
+// Messages sent as text (see isTextQueryMessage) are typed as strings.
 func (b *schemaBuilder) queryValueSchema(field *descriptor.Field) *SchemaOrRef {
-	switch field.GetTypeName() {
-	case ".google.protobuf.Struct", ".google.protobuf.Empty":
+	if isTextQueryMessage(field.GetTypeName()) {
 		schema := &SchemaOrRef{Value: &Schema{Type: SchemaType{"string"}}}
 		if field.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED {
 			schema = &SchemaOrRef{Value: &Schema{Type: SchemaType{"array"}, Items: schema}}

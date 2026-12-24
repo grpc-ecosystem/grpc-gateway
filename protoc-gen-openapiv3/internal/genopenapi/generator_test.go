@@ -2753,6 +2753,56 @@ func TestGenerate_FieldValidationKeywords(t *testing.T) {
 	}
 }
 
+// TestGenerate_ParameterAnnotations checks that an openapiv3_field annotation
+// also applies to the path and query parameters generated from the field, as
+// far as it describes the parameter's value. The path parameter of
+// {name=items/*} and a map entry only hold a part of the field, and a Struct is
+// sent as text.
+func TestGenerate_ParameterAnnotations(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/parameter_annotations.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Paths map[string]struct {
+			Get struct {
+				Parameters []json.RawMessage `json:"parameters"`
+			} `json:"get"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+	want := []string{
+		`{"name":"shelf","in":"path","description":"Shelf ID.","required":true,"schema":{"type":"string","pattern":"^[a-z]+$"}}`,
+		`{"name":"name","in":"path","description":"Resource name.","required":true,"deprecated":true,"schema":{"type":"string"}}`,
+		`{"name":"pageSize","in":"query","description":"Books per page.","schema":{"type":"integer","format":"int32","title":"Page size","default":50,"examples":[10],"maximum":100,"minimum":1}}`,
+		`{"name":"order","in":"query","schema":{"allOf":[{"$ref":"#/components/schemas/param.v1.Order"}],"default":"ORDER_NEWEST"}}`,
+		`{"name":"tags","in":"query","schema":{"type":"array","items":{"type":"string","maxLength":20},"maxItems":3}}`,
+		`{"name":"labels[string]","in":"query","schema":{"type":"string","maxLength":32}}`,
+		`{"name":"filter","in":"query","description":"Filter as JSON.","schema":{"type":"string"}}`,
+		`{"name":"range.limit","in":"query","deprecated":true,"schema":{"type":"integer","format":"int32","maximum":7}}`,
+		`{"name":"old","in":"query","deprecated":true,"schema":{"$ref":"#/components/schemas/param.v1.Order"}}`,
+	}
+	params := doc.Paths["/v1/{shelf}/items/{name}"].Get.Parameters
+	if len(params) != len(want) {
+		t.Fatalf("got %d parameters, want %d:\n%s", len(params), len(want), string(got))
+	}
+	for i := range want {
+		var gotParam, wantParam any
+		if err := json.Unmarshal(params[i], &gotParam); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(want[i]), &wantParam); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(wantParam, gotParam); diff != "" {
+			t.Errorf("parameter %d (-want +got):\n%s", i, diff)
+		}
+	}
+}
+
 func TestGenerate_SchemaDefaultAndExamples(t *testing.T) {
 	t.Parallel()
 
