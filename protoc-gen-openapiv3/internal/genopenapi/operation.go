@@ -389,7 +389,8 @@ func (c *queryCycleChecker) leave(fqmn string) {
 //   - body="*": the body is the entire request message minus path parameters.
 //     We synthesize an inline object schema rather than referencing the
 //     request component, because the component still includes the path
-//     fields.
+//     fields. A well-known type has its own JSON form instead of an object
+//     with one property per field, so it uses that schema.
 //   - body="some_field": the body is just that field's type.
 func buildRequestBody(b *schemaBuilder, m *descriptor.Method, binding *descriptor.Binding) *RequestBodyRef {
 	if m.RequestType == nil {
@@ -397,6 +398,12 @@ func buildRequestBody(b *schemaBuilder, m *descriptor.Method, binding *descripto
 	}
 
 	if len(binding.Body.FieldPath) == 0 {
+		if wkt := wellKnownTypeSchema(m.RequestType.FQMN()); wkt != nil {
+			return &RequestBodyRef{Value: &RequestBody{
+				Content:  map[string]*MediaType{"application/json": {Schema: &SchemaOrRef{Value: wkt}}},
+				Required: true,
+			}}
+		}
 		// body="*": synthesize a body-only inline schema.
 		bodySchema := &Schema{Type: SchemaType{"object"}}
 		for _, field := range m.RequestType.Fields {
