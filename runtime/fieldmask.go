@@ -13,13 +13,15 @@ import (
 	field_mask "google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
+// getFieldByName finds the field that protojson sets for a JSON key: the one
+// with that JSON name, or else the one with that proto name.
 func getFieldByName(fields protoreflect.FieldDescriptors, name string) protoreflect.FieldDescriptor {
-	fd := fields.ByName(protoreflect.Name(name))
+	fd := fields.ByJSONName(name)
 	if fd != nil {
 		return fd
 	}
 
-	return fields.ByJSONName(name)
+	return fields.ByName(protoreflect.Name(name))
 }
 
 // FieldMaskFromRequestBody creates a FieldMask printing all complete paths from the JSON body.
