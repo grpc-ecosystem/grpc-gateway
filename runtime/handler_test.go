@@ -1143,14 +1143,18 @@ func TestForwardResponseBinaryMetadata(t *testing.T) {
 
 func TestForwardResponseBinaryMetadataNotEncodedByDefault(t *testing.T) {
 	md := metadata.Pairs("x-token-bin", "printable")
-	ctx := runtime.NewServerMetadataContext(t.Context(), runtime.ServerMetadata{HeaderMD: md})
+	ctx := runtime.NewServerMetadataContext(t.Context(), runtime.ServerMetadata{HeaderMD: md, TrailerMD: md})
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/foo", nil)
+	req.Header.Set("TE", "trailers")
 	rec := httptest.NewRecorder()
 
 	runtime.ForwardResponseMessage(ctx, runtime.NewServeMux(), &runtime.JSONPb{}, rec, req, &pb.SimpleMessage{Id: "foo"})
 
 	if got := rec.Result().Header.Get("Grpc-Metadata-X-Token-Bin"); got != "printable" {
 		t.Errorf("Grpc-Metadata-X-Token-Bin = %q, want %q", got, "printable")
+	}
+	if got := rec.Result().Trailer.Get("Grpc-Trailer-X-Token-Bin"); got != "printable" {
+		t.Errorf("Grpc-Trailer-X-Token-Bin = %q, want %q", got, "printable")
 	}
 }
 

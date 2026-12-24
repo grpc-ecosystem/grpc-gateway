@@ -188,7 +188,7 @@ if appendCustomHeader {
 ```
 
 Values of binary metadata, whose keys end in `-bin`, may hold arbitrary bytes,
-which HTTP headers cannot carry. To base64 encode them in the HTTP response
+which HTTP headers may not be able to carry. To base64 encode them in the HTTP response
 headers and trailers, use:
 
 ```go
