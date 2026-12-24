@@ -197,6 +197,13 @@ func (b *schemaBuilder) ensureMessageSchema(msg *descriptor.Message) {
 		// Message already in schema, skip
 		return
 	}
+	if name == statusSchemaName {
+		// The error responses use a built-in schema for google.rpc.Status. Use
+		// it here too, so the component doesn't depend on which one comes
+		// first and the files of an API can be merged.
+		ensureStatusSchema(b.doc)
+		return
+	}
 
 	// Reserve the slot up front so cycles terminate: when a nested field
 	// recurses into a message we're already building, the exists check
