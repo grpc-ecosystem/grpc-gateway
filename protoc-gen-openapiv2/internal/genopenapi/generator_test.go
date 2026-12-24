@@ -3507,9 +3507,11 @@ func TestGenerateServerStreamingResultSchema(t *testing.T) {
 	}
 }
 
-// TestGenerateHttpBodyResponse checks that a unary method returning
-// google.api.HttpBody is described like a streaming one: the runtime writes
-// the data field as the raw response body, not as a JSON object.
+// TestGenerateHttpBodyResponse checks that a response body that is a
+// google.api.HttpBody, either the response message or the field selected by
+// response_body, is described as binary: the runtime writes the data field as
+// the raw response body, not as a JSON object. A repeated HttpBody field and a
+// field of an HttpBody are still JSON.
 func TestGenerateHttpBodyResponse(t *testing.T) {
 	t.Parallel()
 
@@ -3520,6 +3522,11 @@ func TestGenerateHttpBodyResponse(t *testing.T) {
 		package: "example"
 		dependency: "google/api/httpbody.proto"
 		dependency: "google/protobuf/empty.proto"
+		message_type: {
+			name: "Report"
+			field: { name: "file" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".google.api.HttpBody" json_name: "file" options: { [google.api.field_behavior]: REQUIRED } }
+			field: { name: "parts" number: 2 label: LABEL_REPEATED type: TYPE_MESSAGE type_name: ".google.api.HttpBody" json_name: "parts" }
+		}
 		service: {
 			name: "FileService"
 			method: {
@@ -3540,6 +3547,43 @@ func TestGenerateHttpBodyResponse(t *testing.T) {
 				options: {
 					[google.api.http]: {
 						get: "/file:stream"
+					}
+				}
+			}
+			method: {
+				name: "GetReport"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".example.Report"
+				options: {
+					[google.api.http]: {
+						get: "/report"
+						response_body: "file"
+						additional_bindings: { get: "/report/parts" response_body: "parts" }
+						additional_bindings: { get: "/report/json" }
+					}
+				}
+			}
+			method: {
+				name: "StreamReport"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".example.Report"
+				server_streaming: true
+				options: {
+					[google.api.http]: {
+						get: "/report:stream"
+						response_body: "file"
+					}
+				}
+			}
+			method: {
+				name: "StreamContentType"
+				input_type: ".google.protobuf.Empty"
+				output_type: ".google.api.HttpBody"
+				server_streaming: true
+				options: {
+					[google.api.http]: {
+						get: "/type:stream"
+						response_body: "content_type"
 					}
 				}
 			}
@@ -3571,10 +3615,30 @@ func TestGenerateHttpBodyResponse(t *testing.T) {
 		t.Fatalf("failed to parse output: %s", err)
 	}
 
-	for _, path := range []string{"/file", "/file:stream"} {
+	for _, path := range []string{"/file", "/file:stream", "/report", "/report:stream"} {
 		schema := doc.Paths[path]["get"].Responses["200"].Schema
-		if schema["type"] != "string" || schema["format"] != "binary" || schema["$ref"] != nil {
+		if schema["type"] != "string" || schema["format"] != "binary" || schema["$ref"] != nil || schema["required"] != nil {
 			t.Errorf("%s: got response schema %v, want a binary string", path, schema)
+		}
+		if properties, _ := schema["properties"].(map[string]any); len(properties) != 0 {
+			t.Errorf("%s: got properties %v, want none", path, properties)
+		}
+	}
+	for path, want := range map[string]map[string]any{
+		"/report/parts": {"type": "array", "items": map[string]any{"type": "object", "$ref": "#/definitions/apiHttpBody"}},
+		"/report/json":  {"$ref": "#/definitions/exampleReport"},
+		"/type:stream": {
+			"type":       "object",
+			"title":      "Stream result of apiHttpBody",
+			"properties": map[string]any{"result": map[string]any{"type": "string"}},
+		},
+	} {
+		schema := doc.Paths[path]["get"].Responses["200"].Schema
+		if properties, ok := schema["properties"].(map[string]any); ok {
+			delete(properties, "error")
+		}
+		if diff := cmp.Diff(want, schema); diff != "" {
+			t.Errorf("%s: response schema mismatch (-want +got):\n%s", path, diff)
 		}
 	}
 }
