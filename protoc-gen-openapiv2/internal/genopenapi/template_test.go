@@ -15493,3 +15493,50 @@ func TestRenderEnumerationsAsDefinitionHiddenZeroValue(t *testing.T) {
 		})
 	}
 }
+
+// With allow_alias several enum names share a number. The "enum" keyword takes
+// unique items, so the number must be listed only once.
+func TestRenderEnumerationsAsDefinitionAliasedNumbers(t *testing.T) {
+	enumDesc := &descriptorpb.EnumDescriptorProto{
+		Name: proto.String("Kind"),
+		Value: []*descriptorpb.EnumValueDescriptorProto{
+			{Name: proto.String("KIND_UNSPECIFIED"), Number: proto.Int32(0)},
+			{Name: proto.String("KIND_STARTED"), Number: proto.Int32(1)},
+			{Name: proto.String("KIND_RUNNING"), Number: proto.Int32(1)},
+		},
+		Options: &descriptorpb.EnumOptions{AllowAlias: proto.Bool(true)},
+	}
+	fileDesc := &descriptorpb.FileDescriptorProto{
+		SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+		Name:           proto.String("example.proto"),
+		Package:        proto.String("example"),
+		EnumType:       []*descriptorpb.EnumDescriptorProto{enumDesc},
+		Options: &descriptorpb.FileOptions{
+			GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+		},
+	}
+
+	reg := descriptor.NewRegistry()
+	reg.SetEnumsAsInts(true)
+	if err := reg.Load(&pluginpb.CodeGeneratorRequest{
+		ProtoFile: []*descriptorpb.FileDescriptorProto{fileDesc},
+	}); err != nil {
+		t.Fatalf("failed to load code generator request: %v", err)
+	}
+	enum, err := reg.LookupEnum("", ".example.Kind")
+	if err != nil {
+		t.Fatalf("failed to look up enum: %v", err)
+	}
+
+	defs := openapiDefinitionsObject{}
+	renderEnumerationsAsDefinition(enumMap{enum.FQEN(): enum}, defs, reg, refMap{})
+	schema, ok := defs["Kind"]
+	if !ok {
+		t.Fatalf("definition Kind not rendered, got %v", defs)
+	}
+
+	want := []int{0, 1}
+	if !reflect.DeepEqual(schema.Enum, want) {
+		t.Errorf("enum: got %v, want %v", schema.Enum, want)
+	}
+}
