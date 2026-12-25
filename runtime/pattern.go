@@ -229,6 +229,10 @@ func (p Pattern) matchAndEscape(components []string, verb string, unescapingMode
 	}
 
 	l := len(components)
+	// zeroPushMIdx is the stack slot holding a deep wildcard that matched zero
+	// segments, or -1. Such a slot must not contribute a separator when the
+	// variable's parts are joined.
+	zeroPushMIdx := -1
 	for _, op := range p.ops {
 		var err error
 
@@ -279,15 +283,38 @@ func (p Pattern) matchAndEscape(components []string, verb string, unescapingMode
 				return nil, err
 			}
 			stack = append(stack, c)
+			if pos == end {
+				zeroPushMIdx = len(stack) - 1
+			}
 			pos = end
 		case utilities.OpConcatN:
 			n := op.operand
 			l := len(stack) - n
-			stack = append(stack[:l], strings.Join(stack[l:], "/"))
+			if zeroPushMIdx >= l && zeroPushMIdx < len(stack) {
+				var b strings.Builder
+				first := true
+				for i := l; i < len(stack); i++ {
+					if i == zeroPushMIdx {
+						continue
+					}
+					if !first {
+						b.WriteByte('/')
+					}
+					b.WriteString(stack[i])
+					first = false
+				}
+				stack = append(stack[:l], b.String())
+				zeroPushMIdx = -1
+			} else {
+				stack = append(stack[:l], strings.Join(stack[l:], "/"))
+			}
 		case utilities.OpCapture:
 			n := len(stack) - 1
 			captured[op.operand] = stack[n]
 			stack = stack[:n]
+			if zeroPushMIdx >= len(stack) {
+				zeroPushMIdx = -1
+			}
 		}
 	}
 	if pos < l {
