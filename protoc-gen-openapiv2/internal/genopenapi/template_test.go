@@ -21,6 +21,7 @@ import (
 	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/genproto/googleapis/api/visibility"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -15376,6 +15377,101 @@ func TestRenderServicesOpenapiOmitsBodyFieldOnlyPathParams(t *testing.T) {
 	if !keys["other_field"] {
 		t.Errorf("expected other_field to remain in the body schema, got keys %v", keys)
 	}
+}
+
+// TestRenderMessageAsDefinitionOmitsOneOfSiblingsOfPathParams checks that the
+// other members of a oneof group are left out of a request body when a path
+// parameter sets one of them: the gateway rejects a request that sets two.
+func TestRenderMessageAsDefinitionOmitsOneOfSiblingsOfPathParams(t *testing.T) {
+	req := &pluginpb.CodeGeneratorRequest{}
+	if err := prototext.Unmarshal([]byte(`
+		file_to_generate: "book.proto"
+		proto_file: {
+			name: "book.proto"
+			package: "example"
+			message_type: {
+				name: "BookKey"
+				field: { name: "id" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING oneof_index: 0 }
+				field: { name: "isbn" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING oneof_index: 0 }
+				field: { name: "shelf" number: 3 label: LABEL_OPTIONAL type: TYPE_STRING }
+				oneof_decl: { name: "key" }
+			}
+			message_type: {
+				name: "UpdateBookRequest"
+				field: { name: "key" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.BookKey" oneof_index: 0 }
+				field: { name: "alias" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING oneof_index: 0 }
+				field: { name: "view" number: 3 label: LABEL_OPTIONAL type: TYPE_STRING oneof_index: 1 }
+				field: { name: "locale" number: 4 label: LABEL_OPTIONAL type: TYPE_STRING }
+				oneof_decl: { name: "selector" }
+				oneof_decl: { name: "format" }
+				options: {
+					[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_schema]: {
+						json_schema: { required: ["alias", "locale"] }
+					}
+				}
+			}
+			options: { go_package: "example.com/example;example" }
+			source_code_info: {}
+			syntax: "proto3"
+		}`), req); err != nil {
+		t.Fatal(err)
+	}
+	reg := descriptor.NewRegistry()
+	if err := reg.Load(req); err != nil {
+		t.Fatal(err)
+	}
+	keyMsg, err := reg.LookupMsg("", ".example.BookKey")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqMsg, err := reg.LookupMsg("", ".example.UpdateBookRequest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyField, idField, aliasField := reqMsg.Fields[0], keyMsg.Fields[0], reqMsg.Fields[1]
+
+	propertyNames := func(schema openapiSchemaObject) []string {
+		var names []string
+		if schema.Properties != nil {
+			for _, kv := range *schema.Properties {
+				names = append(names, kv.Key)
+			}
+		}
+		return names
+	}
+
+	t.Run("nested path parameter", func(t *testing.T) {
+		schema, err := renderMessageAsDefinition(reqMsg, reg, refMap{}, []descriptor.Parameter{{
+			FieldPath: descriptor.FieldPath{{Name: "key", Target: keyField}, {Name: "id", Target: idField}},
+			Target:    idField,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"key", "view", "locale"}, propertyNames(schema)); diff != "" {
+			t.Fatalf("properties mismatch (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"locale"}, schema.Required); diff != "" {
+			t.Errorf("required mismatch (-want +got):\n%s", diff)
+		}
+		key := (*schema.Properties)[0].Value.(openapiSchemaObject)
+		if diff := cmp.Diff([]string{"shelf"}, propertyNames(key)); diff != "" {
+			t.Errorf("key properties mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("top-level path parameter", func(t *testing.T) {
+		schema, err := renderMessageAsDefinition(reqMsg, reg, refMap{}, []descriptor.Parameter{{
+			FieldPath: descriptor.FieldPath{{Name: "alias", Target: aliasField}},
+			Target:    aliasField,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"view", "locale"}, propertyNames(schema)); diff != "" {
+			t.Errorf("properties mismatch (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestUpdateSwaggerObjectFromJSONSchemaZeroMinMax(t *testing.T) {
