@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -93,6 +94,20 @@ func TestDefaultHTTPError(t *testing.T) {
 				}
 				return response, nil
 			},
+		},
+		{
+			err:         context.DeadlineExceeded,
+			status:      http.StatusGatewayTimeout,
+			marshaler:   &runtime.JSONPb{},
+			contentType: "application/json",
+			msg:         "context deadline exceeded",
+		},
+		{
+			err:         fmt.Errorf("query users: %w", context.Canceled),
+			status:      499,
+			marshaler:   &runtime.JSONPb{},
+			contentType: "application/json",
+			msg:         "query users: context canceled",
 		},
 	} {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
