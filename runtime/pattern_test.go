@@ -585,6 +585,86 @@ func TestMatchWithBinding(t *testing.T) {
 	}
 }
 
+func TestMatchDeepWildcardZeroSegments(t *testing.T) {
+	for _, spec := range []struct {
+		name string
+		ops  []int
+		pool []string
+		path string
+		want map[string]string
+	}{
+		{
+			name: "zero segments before end of path",
+			ops: []int{
+				int(utilities.OpLitPush), 0,
+				int(utilities.OpLitPush), 1,
+				int(utilities.OpPushM), anything,
+				int(utilities.OpConcatN), 2,
+				int(utilities.OpCapture), 2,
+			},
+			pool: []string{"v1", "operations", "name"},
+			path: "v1/operations",
+			want: map[string]string{"name": "operations"},
+		},
+		{
+			name: "trailing slash is a real empty segment",
+			ops: []int{
+				int(utilities.OpLitPush), 0,
+				int(utilities.OpLitPush), 1,
+				int(utilities.OpPushM), anything,
+				int(utilities.OpConcatN), 2,
+				int(utilities.OpCapture), 2,
+			},
+			pool: []string{"v1", "operations", "name"},
+			path: "v1/operations/",
+			want: map[string]string{"name": "operations/"},
+		},
+		{
+			name: "zero segments with a tail literal",
+			ops: []int{
+				int(utilities.OpLitPush), 0,
+				int(utilities.OpLitPush), 1,
+				int(utilities.OpPushM), anything,
+				int(utilities.OpLitPush), 2,
+				int(utilities.OpConcatN), 3,
+				int(utilities.OpCapture), 3,
+			},
+			pool: []string{"v1", "operations", "logs", "name"},
+			path: "v1/operations/logs",
+			want: map[string]string{"name": "operations/logs"},
+		},
+		{
+			name: "empty segment before a tail literal is preserved",
+			ops: []int{
+				int(utilities.OpLitPush), 0,
+				int(utilities.OpLitPush), 1,
+				int(utilities.OpPushM), anything,
+				int(utilities.OpLitPush), 2,
+				int(utilities.OpConcatN), 3,
+				int(utilities.OpCapture), 3,
+			},
+			pool: []string{"v1", "operations", "logs", "name"},
+			path: "v1/operations//logs",
+			want: map[string]string{"name": "operations//logs"},
+		},
+	} {
+		t.Run(spec.name, func(t *testing.T) {
+			pat, err := NewPattern(validVersion, spec.ops, spec.pool, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			components, verb := segments(spec.path)
+			got, err := pat.MatchAndEscape(components, verb, UnescapingModeDefault)
+			if err != nil {
+				t.Fatalf("MatchAndEscape(%q) failed: %v", spec.path, err)
+			}
+			if !reflect.DeepEqual(got, spec.want) {
+				t.Errorf("MatchAndEscape(%q) = %v; want %v", spec.path, got, spec.want)
+			}
+		})
+	}
+}
+
 func segments(path string) (components []string, verb string) {
 	if path == "" {
 		return nil, ""
