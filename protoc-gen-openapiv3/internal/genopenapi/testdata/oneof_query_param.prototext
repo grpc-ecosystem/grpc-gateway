@@ -172,6 +172,28 @@ proto_file: {
         }
       }
     }
+    method: {
+      name: "ReviseBook"
+      input_type: ".oneofquery.v1.GetBookRequest"
+      output_type: ".oneofquery.v1.Book"
+      options: {
+        [google.api.http]: {
+          post: "/v1/books/{id}:revise"
+          body: "*"
+        }
+      }
+    }
+    method: {
+      name: "RenameBook"
+      input_type: ".oneofquery.v1.FindBookRequest"
+      output_type: ".oneofquery.v1.Book"
+      options: {
+        [google.api.http]: {
+          post: "/v1/books/{key.id}:rename"
+          body: "*"
+        }
+      }
+    }
   }
   options: {
     go_package: "github.com/example/oneofquery/v1;oneofqueryv1"

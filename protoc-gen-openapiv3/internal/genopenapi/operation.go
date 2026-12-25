@@ -414,6 +414,10 @@ func buildRequestBody(b *schemaBuilder, m *descriptor.Method, binding *descripto
 			if b.fieldConsumedByPathParams(field, binding.PathParams) {
 				continue
 			}
+			if isPathSameOneof(field, binding.PathParams) {
+				// Another member of this oneof is a path parameter, skip.
+				continue
+			}
 			b.addProperty(bodySchema, field)
 		}
 		return &RequestBodyRef{Value: &RequestBody{
@@ -1010,7 +1014,7 @@ func isPathParam(field *descriptor.Field, params []descriptor.Parameter) bool {
 
 // isPathSameOneof reports whether another member of field's oneof is bound to
 // one of the path parameters. Only one member of a oneof can be set, so the
-// runtime rejects the others as query parameters.
+// runtime rejects the others as query parameters and in a body: "*" request.
 func isPathSameOneof(field *descriptor.Field, params []descriptor.Parameter) bool {
 	for _, p := range params {
 		if len(p.FieldPath) > 0 && sameOneof(field, p.FieldPath[0].Target) {

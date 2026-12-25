@@ -3,6 +3,7 @@ package genopenapi
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -1592,6 +1593,49 @@ func TestGenerate_OneofQueryParams(t *testing.T) {
 		}
 		if diff := cmp.Diff(tc.want, gotParams); diff != "" {
 			t.Errorf("%s %s parameters mismatch (-want +got):\n%s", tc.method, tc.path, diff)
+		}
+	}
+}
+
+// TestGenerate_OneofBodyPathParams checks that the other members of a oneof are
+// left out of a body: "*" request when a path parameter sets one member: the
+// gateway rejects such a request, since only one member can be set.
+func TestGenerate_OneofBodyPathParams(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/oneof_query_param.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Paths map[string]struct {
+			Post struct {
+				RequestBody struct {
+					Content map[string]struct {
+						Schema struct {
+							Properties map[string]any
+						}
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{path: "/v1/books/{id}:revise", want: []string{"locale", "mode", "view"}},
+		// The path parameter sets only a part of key, so the rest of it stays
+		// in the body.
+		{path: "/v1/books/{key.id}:rename", want: []string{"key", "locale"}},
+	} {
+		schema := doc.Paths[tc.path].Post.RequestBody.Content["application/json"].Schema
+		gotProps := slices.Sorted(maps.Keys(schema.Properties))
+		if diff := cmp.Diff(tc.want, gotProps); diff != "" {
+			t.Errorf("%s body properties mismatch (-want +got):\n%s", tc.path, diff)
 		}
 	}
 }
