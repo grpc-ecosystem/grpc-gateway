@@ -13497,31 +13497,60 @@ func TestUpdatePaths(t *testing.T) {
 
 // Test that enum values have internal comments removed
 func TestEnumValueProtoComments(t *testing.T) {
-	reg := descriptor.NewRegistry()
-	name := "kind"
-	comments := "(-- this is a comment --)"
-
-	enum := &descriptor.Enum{
-		EnumDescriptorProto: &descriptorpb.EnumDescriptorProto{
-			Name: &name,
+	tests := []struct {
+		name     string
+		leading  *string
+		trailing *string
+		want     string
+	}{
+		{
+			name:    "leading",
+			leading: proto.String("(-- this is a comment --)"),
 		},
-		File: &descriptor.File{
-			FileDescriptorProto: &descriptorpb.FileDescriptorProto{
-				Name:    new(string),
-				Package: new(string),
-				SourceCodeInfo: &descriptorpb.SourceCodeInfo{
-					Location: []*descriptorpb.SourceCodeInfo_Location{
-						{
-							LeadingComments: &comments,
+		{
+			name:     "trailing",
+			trailing: proto.String(" (-- this is a comment --)\n"),
+		},
+		{
+			name:     "trailing after text",
+			trailing: proto.String(" Shown. (-- this is a comment --)\n"),
+			want:     "- kind: Shown.",
+		},
+		{
+			name:     "leading and trailing",
+			leading:  proto.String(" Shown.\n"),
+			trailing: proto.String(" (-- this is a comment --)\n"),
+			want:     "- kind: Shown.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			enum := &descriptor.Enum{
+				EnumDescriptorProto: &descriptorpb.EnumDescriptorProto{
+					Name:  proto.String("Kind"),
+					Value: []*descriptorpb.EnumValueDescriptorProto{{Name: proto.String("kind")}},
+				},
+				File: &descriptor.File{
+					FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+						Name:    new(string),
+						Package: new(string),
+						SourceCodeInfo: &descriptorpb.SourceCodeInfo{
+							Location: []*descriptorpb.SourceCodeInfo_Location{
+								{
+									Path:             []int32{5, 0, 2, 0},
+									LeadingComments:  tt.leading,
+									TrailingComments: tt.trailing,
+								},
+							},
 						},
 					},
 				},
-			},
-		},
-	}
-	comments = enumValueProtoComments(reg, enum)
-	if comments != "" {
-		t.Errorf("expected '', got '%v'", comments)
+			}
+			if got := strings.TrimSpace(enumValueProtoComments(descriptor.NewRegistry(), enum)); got != tt.want {
+				t.Errorf("enumValueProtoComments() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

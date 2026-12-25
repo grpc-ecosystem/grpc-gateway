@@ -3254,10 +3254,11 @@ func protoComments(reg *descriptor.Registry, file *descriptor.File, outers []str
 			comments = removeInternalComments(comments)
 		}
 		if loc.TrailingComments != nil {
-			trailing := strings.TrimSpace(strings.ReplaceAll(*loc.TrailingComments, "\r\n", "\n"))
+			trailing := strings.ReplaceAll(*loc.TrailingComments, "\r\n", "\n")
+			trailing = strings.TrimSpace(removeInternalComments(trailing))
 			if comments == "" {
 				comments = trailing
-			} else {
+			} else if trailing != "" {
 				comments += "\n\n" + trailing
 			}
 		}
