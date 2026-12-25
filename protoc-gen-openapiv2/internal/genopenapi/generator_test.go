@@ -3,8 +3,11 @@ package genopenapi_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -3576,5 +3579,136 @@ func TestGenerateHttpBodyResponse(t *testing.T) {
 		if schema["type"] != "string" || schema["format"] != "binary" || schema["$ref"] != nil {
 			t.Errorf("%s: got response schema %v, want a binary string", path, schema)
 		}
+	}
+}
+
+func TestGenerateBodyDefinitionPerBinding(t *testing.T) {
+	t.Parallel()
+
+	const in = `
+	file_to_generate: "cloudbuild.proto"
+	proto_file: {
+		name: "cloudbuild.proto"
+		package: "example"
+		message_type: {
+			name: "CancelBuildRequest"
+			field: { name: "project_id" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "projectId" options: { [google.api.field_behavior]: REQUIRED } }
+			field: { name: "id" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "id" options: { [google.api.field_behavior]: REQUIRED } }
+			field: { name: "name" number: 3 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "name" options: {
+				[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field]: { extensions: { key: "x-resource" value: { string_value: "build" } } } } }
+		}
+		message_type: { name: "Build" }
+		service: {
+			name: "CloudBuild"
+			method: {
+				name: "CancelBuild"
+				input_type: ".example.CancelBuildRequest"
+				output_type: ".example.Build"
+				options: { [google.api.http]: { %s } }
+			}
+		}
+		options: { go_package: "github.com/example/x" }
+	}`
+
+	type body struct {
+		Definition           string
+		Properties, Required []string
+	}
+	const (
+		byID     = `post: "/v1/projects/{project_id}/builds/{id}:cancel" body: "*"`
+		byName   = `additional_bindings: { post: "/v1/{name=projects/*/builds/*}:cancel" body: "*" }`
+		byIDV2   = `additional_bindings: { post: "/v2/projects/{project_id}/builds/{id}:cancel" body: "*" }`
+		byNameV2 = `additional_bindings: { post: "/v2/{name=projects/*/builds/*}:cancel" body: "*" }`
+		byBuild  = `additional_bindings: { post: "/v1/builds/{id}:cancel" body: "*" }`
+	)
+	first := body{"CloudBuildCancelBuildBody", []string{"name"}, nil}
+	second := body{"CloudBuildCancelBuildBody2", []string{"id", "project_id"}, []string{"id", "project_id"}}
+	third := body{"CloudBuildCancelBuildBody3", []string{"name", "project_id"}, []string{"project_id"}}
+
+	for _, tc := range []struct {
+		name     string
+		bindings []string
+		want     map[string]body
+	}{
+		{
+			name:     "other path parameters",
+			bindings: []string{byID, byName},
+			want: map[string]body{
+				"/v1/projects/{project_id}/builds/{id}:cancel": first,
+				"/v1/{name}:cancel":                            second,
+			},
+		},
+		{
+			name:     "same path parameters",
+			bindings: []string{byID, byIDV2},
+			want: map[string]body{
+				"/v1/projects/{project_id}/builds/{id}:cancel": first,
+				"/v2/projects/{project_id}/builds/{id}:cancel": first,
+			},
+		},
+		{
+			name:     "three sets of path parameters",
+			bindings: []string{byID, byName, byBuild},
+			want: map[string]body{
+				"/v1/projects/{project_id}/builds/{id}:cancel": first,
+				"/v1/{name}:cancel":                            second,
+				"/v1/builds/{id}:cancel":                       third,
+			},
+		},
+		{
+			name:     "sets that come back",
+			bindings: []string{byID, byName, byIDV2, byNameV2},
+			want: map[string]body{
+				"/v1/projects/{project_id}/builds/{id}:cancel": first,
+				"/v1/{name}:cancel":                            second,
+				"/v2/projects/{project_id}/builds/{id}:cancel": first,
+				"/v2/{name}:cancel":                            second,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req pluginpb.CodeGeneratorRequest
+			if err := prototext.Unmarshal(fmt.Appendf(nil, in, strings.Join(tc.bindings, " ")), &req); err != nil {
+				t.Fatalf("failed to unmarshal input: %s", err)
+			}
+			resp := requireGenerate(t, &req, genopenapi.FormatJSON, false, false, false)
+
+			var doc struct {
+				Paths map[string]map[string]struct {
+					Parameters []struct {
+						In     string
+						Schema struct {
+							Ref string `json:"$ref"`
+						}
+					}
+				}
+				Definitions map[string]struct {
+					Properties map[string]any
+					Required   []string
+				}
+			}
+			if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+				t.Fatalf("failed to parse output: %s", err)
+			}
+
+			got := map[string]body{}
+			for path, item := range doc.Paths {
+				for _, p := range item["post"].Parameters {
+					if p.In != "body" {
+						continue
+					}
+					name := strings.TrimPrefix(p.Schema.Ref, "#/definitions/")
+					def, ok := doc.Definitions[name]
+					if !ok {
+						t.Fatalf("%s: %q does not resolve", path, p.Schema.Ref)
+					}
+					slices.Sort(def.Required)
+					got[path] = body{name, slices.Sorted(maps.Keys(def.Properties)), def.Required}
+				}
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("body definitions mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

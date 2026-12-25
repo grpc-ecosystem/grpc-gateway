@@ -1861,6 +1861,13 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 										panic(fmt.Errorf("failed to resolve method FQN: '%s'", meth.FQMN()))
 									}
 									defName := methFQN + "Body"
+									// The body leaves out the path parameters of its binding, so it can differ between bindings.
+									for i := 2; ; i++ {
+										if def, ok := defs[defName]; !ok || reflect.DeepEqual(def, messageSchema) {
+											break
+										}
+										defName = methFQN + "Body" + strconv.Itoa(i)
+									}
 									schema.Ref = fmt.Sprintf("#/definitions/%s", defName)
 									defs[defName] = messageSchema
 								} else {
