@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
@@ -2188,6 +2189,116 @@ func TestIssue5684_UnusedMethodsNotInOpenAPI(t *testing.T) {
 
 	if len(paths) != 1 {
 		t.Errorf("expected exactly 1 path, got %d paths", len(paths))
+	}
+}
+
+func TestGenerateParameterBounds(t *testing.T) {
+	t.Parallel()
+
+	const in = `
+	file_to_generate: "item.proto"
+	proto_file: {
+		name: "item.proto"
+		package: "example"
+		dependency: "google/protobuf/wrappers.proto"
+		message_type: {
+			name: "GetItemRequest"
+			field: { name: "id" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "id" options: {
+				[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field]: { min_length: 1 max_length: 200 } } }
+			field: { name: "limit" number: 2 label: LABEL_OPTIONAL type: TYPE_INT32 json_name: "limit" options: {
+				[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field]: { minimum: 0 maximum: 100 exclusive_minimum: true exclusive_maximum: true multiple_of: 10 } } }
+			field: { name: "alias" number: 3 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".google.protobuf.StringValue" json_name: "alias" options: {
+				[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field]: { min_length: 2 max_length: 5 } } }
+			field: { name: "tags" number: 4 label: LABEL_REPEATED type: TYPE_STRING json_name: "tags" options: {
+				[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field]: { min_length: 3 max_length: 19 } } }
+			field: { name: "plain" number: 5 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "plain" }
+		}
+		message_type: { name: "Item" }
+		service: {
+			name: "ItemService"
+			method: {
+				name: "GetItem"
+				input_type: ".example.GetItemRequest"
+				output_type: ".example.Item"
+				options: { [google.api.http]: {
+					get: "/items/{id}/{limit}/{alias}"
+					additional_bindings: { get: "/items" }
+				} }
+			}
+		}
+		options: { go_package: "github.com/example/x" }
+	}`
+
+	var req pluginpb.CodeGeneratorRequest
+	if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+		t.Fatalf("failed to unmarshal input: %s", err)
+	}
+	req.ProtoFile = append([]*descriptorpb.FileDescriptorProto{
+		protodesc.ToFileDescriptorProto(wrapperspb.File_google_protobuf_wrappers_proto),
+	}, req.ProtoFile...)
+
+	type bounds struct {
+		MinLength        *int     `json:"minLength" yaml:"minLength"`
+		MaxLength        *int     `json:"maxLength" yaml:"maxLength"`
+		Minimum          *float64 `json:"minimum" yaml:"minimum"`
+		Maximum          *float64 `json:"maximum" yaml:"maximum"`
+		ExclusiveMinimum bool     `json:"exclusiveMinimum" yaml:"exclusiveMinimum"`
+		ExclusiveMaximum bool     `json:"exclusiveMaximum" yaml:"exclusiveMaximum"`
+		MultipleOf       float64  `json:"multipleOf" yaml:"multipleOf"`
+	}
+	length := func(minLength, maxLength int) bounds {
+		return bounds{MinLength: &minLength, MaxLength: &maxLength}
+	}
+	minimum, maximum := 0.0, 100.0
+	number := bounds{Minimum: &minimum, Maximum: &maximum, ExclusiveMinimum: true, ExclusiveMaximum: true, MultipleOf: 10}
+	type parameter struct {
+		Bounds bounds
+		Items  *bounds
+	}
+	items := length(3, 19)
+	want := map[string]parameter{
+		"/items/{id}/{limit}/{alias} id":    {Bounds: length(1, 200)},
+		"/items/{id}/{limit}/{alias} limit": {Bounds: number},
+		"/items/{id}/{limit}/{alias} alias": {Bounds: length(2, 5)},
+		"/items/{id}/{limit}/{alias} tags":  {Items: &items},
+		"/items/{id}/{limit}/{alias} plain": {},
+		"/items id":                         {Bounds: length(1, 200)},
+		"/items limit":                      {Bounds: number},
+		"/items alias":                      {Bounds: length(2, 5)},
+		"/items tags":                       {Items: &items},
+		"/items plain":                      {},
+	}
+
+	for format, unmarshal := range map[genopenapi.Format]func([]byte, any) error{
+		genopenapi.FormatJSON: json.Unmarshal,
+		genopenapi.FormatYAML: func(b []byte, v any) error { return yaml.Unmarshal(b, v) },
+	} {
+		t.Run(string(format), func(t *testing.T) {
+			resp := requireGenerate(t, &req, format, false, false, false)
+
+			var doc struct {
+				Paths map[string]map[string]struct {
+					Parameters []struct {
+						Name   string
+						bounds `yaml:",inline"`
+						Items  *bounds
+					}
+				}
+			}
+			if err := unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+				t.Fatalf("failed to parse output: %s", err)
+			}
+
+			got := map[string]parameter{}
+			for path, item := range doc.Paths {
+				for _, p := range item["get"].Parameters {
+					got[path+" "+p.Name] = parameter{p.bounds, p.Items}
+				}
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("parameter bounds mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
