@@ -212,7 +212,7 @@ func messageToQueryParameters(message *descriptor.Message, reg *descriptor.Regis
 // isPathSameOneOf returns true if the given field is a member of a oneof group of
 // which another member is already bound to a path parameter. Only one member of a
 // oneof group can be set at a time, so the remaining members can never be
-// populated through the query string.
+// populated through the query string or the request body.
 func isPathSameOneOf(pathParams []descriptor.Parameter, field *descriptor.Field) bool {
 	if field.OneofIndex == nil {
 		return false
@@ -840,6 +840,14 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 		}
 
 		if shouldExcludeField(f.GetName(), pathParams) {
+			continue
+		}
+		// Skip the other members of a oneof group of which a path parameter
+		// sets one.
+		if isPathSameOneOf(pathParams, f) {
+			if idx := find(schema.Required, f.GetName()); idx != -1 {
+				schema.Required = append(schema.Required[:idx], schema.Required[idx+1:]...)
+			}
 			continue
 		}
 		subPathParams := subPathParams(f.GetName(), pathParams)
