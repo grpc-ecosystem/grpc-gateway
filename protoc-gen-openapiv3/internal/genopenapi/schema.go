@@ -431,10 +431,16 @@ func checkedValidationAnnotation(field *descriptor.Field, ann *options.Schema) *
 		return ann
 	}
 	grpclog.Infof("protoc-gen-openapiv3: openapiv3_field on field %q: %v; skipping its validation keywords", field.GetName(), err)
+	return withoutSchemaFields(ann, validationFieldNames...)
+}
+
+// withoutSchemaFields returns a copy of a Schema annotation with the named
+// fields cleared.
+func withoutSchemaFields(ann *options.Schema, names ...protoreflect.Name) *options.Schema {
 	clean := proto.Clone(ann).(*options.Schema)
 	m := clean.ProtoReflect()
 	fields := m.Descriptor().Fields()
-	for _, name := range validationFieldNames {
+	for _, name := range names {
 		m.Clear(fields.ByName(name))
 	}
 	return clean

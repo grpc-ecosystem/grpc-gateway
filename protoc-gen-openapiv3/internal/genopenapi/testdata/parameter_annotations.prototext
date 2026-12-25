@@ -1,0 +1,179 @@
+file_to_generate: "param/v1/param.proto"
+proto_file: {
+  name: "google/protobuf/struct.proto"
+  package: "google.protobuf"
+  message_type: { name: "Struct" }
+  options: { go_package: "google.golang.org/protobuf/types/known/structpb" }
+}
+proto_file: {
+  name: "param/v1/param.proto"
+  package: "param.v1"
+  dependency: "google/protobuf/struct.proto"
+  enum_type: {
+    name: "Order"
+    value: { name: "ORDER_UNSPECIFIED" number: 0 }
+    value: { name: "ORDER_NEWEST" number: 1 }
+  }
+  message_type: {
+    name: "Range"
+    field: {
+      name: "limit"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_INT32
+      json_name: "limit"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          maximum: 7
+        }
+      }
+    }
+  }
+  message_type: {
+    name: "ListRequest"
+    field: {
+      name: "shelf"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "shelf"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          description: "Shelf ID."
+          pattern: "^[a-z]+$"
+        }
+      }
+    }
+    field: {
+      name: "name"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "name"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          description: "Resource name."
+          pattern: "^items/[a-z]+$"
+          deprecated: true
+        }
+      }
+    }
+    field: {
+      name: "page_size"
+      number: 3
+      label: LABEL_OPTIONAL
+      type: TYPE_INT32
+      json_name: "pageSize"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          title: "Page size"
+          description: "Books per page."
+          minimum: 1
+          maximum: 100
+          default: { number_value: 50 }
+          examples: { number_value: 10 }
+        }
+      }
+    }
+    field: {
+      name: "order"
+      number: 4
+      label: LABEL_OPTIONAL
+      type: TYPE_ENUM
+      type_name: ".param.v1.Order"
+      json_name: "order"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          default: { string_value: "ORDER_NEWEST" }
+        }
+      }
+    }
+    field: {
+      name: "tags"
+      number: 5
+      label: LABEL_REPEATED
+      type: TYPE_STRING
+      json_name: "tags"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          max_items: 3
+          max_length: 20
+        }
+      }
+    }
+    field: {
+      name: "labels"
+      number: 6
+      label: LABEL_REPEATED
+      type: TYPE_MESSAGE
+      type_name: ".param.v1.ListRequest.LabelsEntry"
+      json_name: "labels"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          title: "Labels"
+          max_length: 32
+        }
+      }
+    }
+    field: {
+      name: "filter"
+      number: 7
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.Struct"
+      json_name: "filter"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          description: "Filter as JSON."
+          default: { struct_value: {} }
+        }
+      }
+    }
+    field: {
+      name: "range"
+      number: 8
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".param.v1.Range"
+      json_name: "range"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          deprecated: true
+        }
+      }
+    }
+    field: {
+      name: "old"
+      number: 9
+      label: LABEL_OPTIONAL
+      type: TYPE_ENUM
+      type_name: ".param.v1.Order"
+      json_name: "old"
+      options: {
+        [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: {
+          deprecated: true
+        }
+      }
+    }
+    nested_type: {
+      name: "LabelsEntry"
+      field: { name: "key" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "key" }
+      field: { name: "value" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "value" }
+      options: { map_entry: true }
+    }
+  }
+  message_type: { name: "ListResponse" }
+  service: {
+    name: "Library"
+    method: {
+      name: "List"
+      input_type: ".param.v1.ListRequest"
+      output_type: ".param.v1.ListResponse"
+      options: {
+        [google.api.http]: { get: "/v1/{shelf}/{name=items/*}" }
+      }
+    }
+  }
+  options: { go_package: "example.com/param/v1;paramv1" }
+  syntax: "proto3"
+}

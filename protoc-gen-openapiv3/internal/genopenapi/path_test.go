@@ -29,15 +29,15 @@ func TestConvertPathTemplate(t *testing.T) {
 			name:       "single_constraint",
 			in:         "/v1/{name=shelves/*}",
 			wantPath:   "/v1/shelves/{name}",
-			wantParams: []pathParam{{openAPIName: "name", fieldName: "name"}},
+			wantParams: []pathParam{{openAPIName: "name", fieldName: "name", partial: true}},
 		},
 		{
 			name:     "multi_segment_constraint",
 			in:       "/v1/{name=shelves/*/books/*}",
 			wantPath: "/v1/shelves/{name}/books/{name_1}",
 			wantParams: []pathParam{
-				{openAPIName: "name", fieldName: "name"},
-				{openAPIName: "name_1", fieldName: "name"},
+				{openAPIName: "name", fieldName: "name", partial: true},
+				{openAPIName: "name_1", fieldName: "name", partial: true},
 			},
 		},
 		{
@@ -54,7 +54,7 @@ func TestConvertPathTemplate(t *testing.T) {
 			in:       "/v1/{shelf=shelves/*}/books/{book}",
 			wantPath: "/v1/shelves/{shelf}/books/{book}",
 			wantParams: []pathParam{
-				{openAPIName: "shelf", fieldName: "shelf"},
+				{openAPIName: "shelf", fieldName: "shelf", partial: true},
 				{openAPIName: "book", fieldName: "book"},
 			},
 		},
@@ -62,7 +62,13 @@ func TestConvertPathTemplate(t *testing.T) {
 			name:       "double_wildcard",
 			in:         "/v1/{name=files/**}",
 			wantPath:   "/v1/files/{name}",
-			wantParams: []pathParam{{openAPIName: "name", fieldName: "name"}},
+			wantParams: []pathParam{{openAPIName: "name", fieldName: "name", partial: true}},
+		},
+		{
+			name:       "bare_wildcard",
+			in:         "/v1/{name=*}/files/{path=**}",
+			wantPath:   "/v1/{name}/files/{path}",
+			wantParams: []pathParam{{openAPIName: "name", fieldName: "name"}, {openAPIName: "path", fieldName: "path"}},
 		},
 		{
 			name:       "no_params",

@@ -16,10 +16,13 @@ var pathParamPattern = regexp.MustCompile(`\{([a-zA-Z_][a-zA-Z0-9_.]*)(?:=([^}]*
 // fieldName is the proto request field this parameter ultimately populates
 // (e.g. "name"). openAPIName is the unique name as it appears in the OpenAPI
 // URL — usually equal to fieldName, but with a "_<n>" suffix when one proto
-// field expands into multiple wildcards.
+// field expands into multiple wildcards. partial is set when the parameter
+// holds only a part of the field's value, because the template also has literal
+// segments or other wildcards for the field.
 type pathParam struct {
 	openAPIName string
 	fieldName   string
+	partial     bool
 }
 
 // convertPathTemplate translates a proto HTTP rule URL template to an OpenAPI
@@ -52,6 +55,7 @@ func convertPathTemplate(template string) (string, []pathParam) {
 		}
 		var b strings.Builder
 		wildIdx := 0
+		partial := constraint != "*" && constraint != "**"
 		for i, segment := range strings.Split(constraint, "/") {
 			if i > 0 {
 				b.WriteByte('/')
@@ -69,7 +73,7 @@ func convertPathTemplate(template string) (string, []pathParam) {
 				name = fmt.Sprintf("%s_%d", field, wildIdx)
 			}
 			b.WriteString("{" + name + "}")
-			params = append(params, pathParam{openAPIName: name, fieldName: field})
+			params = append(params, pathParam{openAPIName: name, fieldName: field, partial: partial})
 			wildIdx++
 		}
 		return b.String()
