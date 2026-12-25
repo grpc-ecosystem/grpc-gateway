@@ -101,6 +101,8 @@ func HTTPStreamError(ctx context.Context, mux *ServeMux, marshaler Marshaler, w 
 // intended to allow passing through of specific statuses via the function set via WithRoutingErrorHandler
 // for the ServeMux constructor to handle edge cases which the standard mappings in HTTPStatusFromCode
 // are insufficient for.
+// If "err" is or wraps context.DeadlineExceeded or context.Canceled, the function replies as for the gRPC Status
+// with the matching code.
 // If otherwise, it replies with http.StatusInternalServerError.
 //
 // The response body written by this function is a Status message marshaled by the Marshaler.
@@ -114,7 +116,12 @@ func DefaultHTTPErrorHandler(ctx context.Context, mux *ServeMux, marshaler Marsh
 		err = customStatus.Err
 	}
 
-	s := status.Convert(err)
+	// A service registered with RegisterXXXHandlerServer is called directly, so
+	// its context errors are not converted by a gRPC server on the way here.
+	s, ok := status.FromError(err)
+	if !ok {
+		s = status.FromContextError(err)
+	}
 
 	w.Header().Del("Trailer")
 	w.Header().Del("Transfer-Encoding")
