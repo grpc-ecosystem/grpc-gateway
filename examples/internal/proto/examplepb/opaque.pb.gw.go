@@ -264,8 +264,10 @@ func request_OpaqueEcommerceService_OpaqueProcessOrders_0(ctx context.Context, m
 
 func request_OpaqueEcommerceService_OpaqueStreamCustomerActivity_0(ctx context.Context, marshaler runtime.Marshaler, client OpaqueEcommerceServiceClient, req *http.Request, pathParams map[string]string) (OpaqueEcommerceService_OpaqueStreamCustomerActivityClient, runtime.ServerMetadata, error) {
 	var metadata runtime.ServerMetadata
+	ctx, cancel := context.WithCancel(ctx)
 	stream, err := client.OpaqueStreamCustomerActivity(ctx)
 	if err != nil {
+		cancel()
 		grpclog.Errorf("Failed to start streaming: %v", err)
 		return nil, metadata, err
 	}
@@ -289,6 +291,12 @@ func request_OpaqueEcommerceService_OpaqueStreamCustomerActivity_0(ctx context.C
 	go func() {
 		for {
 			if err := handleSend(); err != nil {
+				if !errors.Is(err, io.EOF) {
+					// Closing the send side would tell the server that the
+					// request is complete, so abort the stream instead.
+					cancel()
+					return
+				}
 				break
 			}
 		}
@@ -789,6 +797,12 @@ func RegisterOpaqueEcommerceServiceHandlerClient(ctx context.Context, mux *runti
 	mux.Handle(http.MethodPost, pattern_OpaqueEcommerceService_OpaqueStreamCustomerActivity_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
+		// HTTP/1.x otherwise closes the request body at the first response
+		// write, cutting off the rest of the request stream. The call can then
+		// end with part of the body unread, so the connection is not reused.
+		if req.ProtoMajor == 1 && http.NewResponseController(w).EnableFullDuplex() == nil {
+			w.Header().Set("Connection", "close")
+		}
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
 		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/grpc.gateway.examples.internal.proto.examplepb.OpaqueEcommerceService/OpaqueStreamCustomerActivity", runtime.WithHTTPPathPattern("/v1/customer/activity"))
 		if err != nil {

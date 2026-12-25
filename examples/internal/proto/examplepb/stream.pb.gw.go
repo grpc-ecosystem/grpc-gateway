@@ -110,8 +110,10 @@ func request_StreamService_List_0(ctx context.Context, marshaler runtime.Marshal
 
 func request_StreamService_BulkEcho_0(ctx context.Context, marshaler runtime.Marshaler, client StreamServiceClient, req *http.Request, pathParams map[string]string) (StreamService_BulkEchoClient, runtime.ServerMetadata, error) {
 	var metadata runtime.ServerMetadata
+	ctx, cancel := context.WithCancel(ctx)
 	stream, err := client.BulkEcho(ctx)
 	if err != nil {
+		cancel()
 		grpclog.Errorf("Failed to start streaming: %v", err)
 		return nil, metadata, err
 	}
@@ -135,6 +137,12 @@ func request_StreamService_BulkEcho_0(ctx context.Context, marshaler runtime.Mar
 	go func() {
 		for {
 			if err := handleSend(); err != nil {
+				if !errors.Is(err, io.EOF) {
+					// Closing the send side would tell the server that the
+					// request is complete, so abort the stream instead.
+					cancel()
+					return
+				}
 				break
 			}
 		}
@@ -153,8 +161,10 @@ func request_StreamService_BulkEcho_0(ctx context.Context, marshaler runtime.Mar
 
 func request_StreamService_BulkEchoDuration_0(ctx context.Context, marshaler runtime.Marshaler, client StreamServiceClient, req *http.Request, pathParams map[string]string) (StreamService_BulkEchoDurationClient, runtime.ServerMetadata, error) {
 	var metadata runtime.ServerMetadata
+	ctx, cancel := context.WithCancel(ctx)
 	stream, err := client.BulkEchoDuration(ctx)
 	if err != nil {
+		cancel()
 		grpclog.Errorf("Failed to start streaming: %v", err)
 		return nil, metadata, err
 	}
@@ -178,6 +188,12 @@ func request_StreamService_BulkEchoDuration_0(ctx context.Context, marshaler run
 	go func() {
 		for {
 			if err := handleSend(); err != nil {
+				if !errors.Is(err, io.EOF) {
+					// Closing the send side would tell the server that the
+					// request is complete, so abort the stream instead.
+					cancel()
+					return
+				}
 				break
 			}
 		}
@@ -339,6 +355,12 @@ func RegisterStreamServiceHandlerClient(ctx context.Context, mux *runtime.ServeM
 	mux.Handle(http.MethodPost, pattern_StreamService_BulkEcho_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
+		// HTTP/1.x otherwise closes the request body at the first response
+		// write, cutting off the rest of the request stream. The call can then
+		// end with part of the body unread, so the connection is not reused.
+		if req.ProtoMajor == 1 && http.NewResponseController(w).EnableFullDuplex() == nil {
+			w.Header().Set("Connection", "close")
+		}
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
 		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/grpc.gateway.examples.internal.proto.examplepb.StreamService/BulkEcho", runtime.WithHTTPPathPattern("/v1/example/a_bit_of_everything/echo"))
 		if err != nil {
@@ -356,6 +378,12 @@ func RegisterStreamServiceHandlerClient(ctx context.Context, mux *runtime.ServeM
 	mux.Handle(http.MethodPost, pattern_StreamService_BulkEchoDuration_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
+		// HTTP/1.x otherwise closes the request body at the first response
+		// write, cutting off the rest of the request stream. The call can then
+		// end with part of the body unread, so the connection is not reused.
+		if req.ProtoMajor == 1 && http.NewResponseController(w).EnableFullDuplex() == nil {
+			w.Header().Set("Connection", "close")
+		}
 		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
 		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/grpc.gateway.examples.internal.proto.examplepb.StreamService/BulkEchoDuration", runtime.WithHTTPPathPattern("/v1/example/a_bit_of_everything/echo_duration"))
 		if err != nil {
