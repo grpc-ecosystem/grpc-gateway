@@ -1770,6 +1770,47 @@ func TestGenerate_UnsupportedMethod(t *testing.T) {
 	}
 }
 
+// TestGenerate_RecursiveQueryParam checks that a query parameter message that
+// contains itself is expanded once. Filter has two recursive fields, so
+// expanding them level by level would never finish.
+func TestGenerate_RecursiveQueryParam(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/recursive_query_param.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Paths map[string]struct {
+			Get struct {
+				Parameters []struct {
+					Name string `json:"name"`
+				} `json:"parameters"`
+			} `json:"get"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+
+	var names []string
+	for _, p := range doc.Paths["/v1/books"].Get.Parameters {
+		names = append(names, p.Name)
+	}
+	// Range and Filter are each used twice, but not below themselves, so
+	// both uses are expanded.
+	want := []string{
+		"filter.kind",
+		"filter.created.start", "filter.created.end",
+		"filter.updated.start", "filter.updated.end",
+		"exclude.kind",
+		"exclude.created.start", "exclude.created.end",
+		"exclude.updated.start", "exclude.updated.end",
+	}
+	if diff := cmp.Diff(want, names); diff != "" {
+		t.Errorf("query parameters mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // loadRequest reads a prototext-encoded CodeGeneratorRequest from disk.
 func loadRequest(t *testing.T, path string) *pluginpb.CodeGeneratorRequest {
 	t.Helper()

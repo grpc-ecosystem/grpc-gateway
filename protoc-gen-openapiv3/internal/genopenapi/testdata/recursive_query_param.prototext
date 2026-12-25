@@ -1,0 +1,111 @@
+file_to_generate: "recursivequery/v1/recursivequery.proto"
+proto_file: {
+  name: "recursivequery/v1/recursivequery.proto"
+  package: "recursivequery.v1"
+  message_type: {
+    name: "Range"
+    field: {
+      name: "start"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "start"
+    }
+    field: {
+      name: "end"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "end"
+    }
+  }
+  message_type: {
+    name: "Filter"
+    field: {
+      name: "kind"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "kind"
+    }
+    field: {
+      name: "and"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".recursivequery.v1.Filter"
+      json_name: "and"
+    }
+    field: {
+      name: "or"
+      number: 3
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".recursivequery.v1.Filter"
+      json_name: "or"
+    }
+    field: {
+      name: "created"
+      number: 4
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".recursivequery.v1.Range"
+      json_name: "created"
+    }
+    field: {
+      name: "updated"
+      number: 5
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".recursivequery.v1.Range"
+      json_name: "updated"
+    }
+  }
+  message_type: {
+    name: "ListBooksRequest"
+    field: {
+      name: "filter"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".recursivequery.v1.Filter"
+      json_name: "filter"
+    }
+    field: {
+      name: "exclude"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".recursivequery.v1.Filter"
+      json_name: "exclude"
+    }
+  }
+  message_type: {
+    name: "ListBooksResponse"
+    field: {
+      name: "titles"
+      number: 1
+      label: LABEL_REPEATED
+      type: TYPE_STRING
+      json_name: "titles"
+    }
+  }
+  service: {
+    name: "BookService"
+    method: {
+      name: "ListBooks"
+      input_type: ".recursivequery.v1.ListBooksRequest"
+      output_type: ".recursivequery.v1.ListBooksResponse"
+      options: {
+        [google.api.http]: { get: "/v1/books" }
+      }
+    }
+  }
+  options: { go_package: "example.com/recursivequery/v1;recursivequeryv1" }
+  syntax: "proto3"
+}
+compiler_version: {
+  major: 5
+  minor: 29
+  patch: 0
+}
