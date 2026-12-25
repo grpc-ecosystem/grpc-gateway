@@ -441,6 +441,13 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 			extensions:  schema.extensions,
 			Enum:        schema.Enum,
 		}
+		param.MultipleOf = schema.MultipleOf
+		param.Maximum = schema.Maximum
+		param.ExclusiveMaximum = schema.ExclusiveMaximum
+		param.Minimum = schema.Minimum
+		param.ExclusiveMinimum = schema.ExclusiveMinimum
+		param.MaxLength = schema.MaxLength
+		param.MinLength = schema.MinLength
 		if param.Type == "array" {
 			param.CollectionFormat = "multi"
 			if schema.MinItems > 0 {
@@ -1717,13 +1724,14 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					var items *openapiItemsObject
 					var minItems *int
 					var extensions []extension
+					var schema openapiSchemaObject
 					switch pt := parameter.Target.GetType(); pt {
 					case descriptorpb.FieldDescriptorProto_TYPE_GROUP, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE:
 						if descriptor.IsWellKnownType(parameter.Target.GetTypeName()) {
 							if parameter.IsRepeated() {
 								return errors.New("only primitive and enum types are allowed in repeated path parameters")
 							}
-							schema := schemaOfField(parameter.Target, reg, customRefs)
+							schema = schemaOfField(parameter.Target, reg, customRefs)
 							paramType = schema.Type
 							paramFormat = schema.Format
 							desc = schema.Description
@@ -1748,7 +1756,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 							enumNames = listEnumNumbers(reg, enum)
 						}
 
-						schema := schemaOfField(parameter.Target, reg, customRefs)
+						schema = schemaOfField(parameter.Target, reg, customRefs)
 						desc = schema.Description
 						defaultValue = schema.Default
 						example = schema.Example
@@ -1761,7 +1769,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 							return fmt.Errorf("unknown field type %v", pt)
 						}
 
-						schema := schemaOfField(parameter.Target, reg, customRefs)
+						schema = schemaOfField(parameter.Target, reg, customRefs)
 						desc = schema.Description
 						defaultValue = schema.Default
 						example = schema.Example
@@ -1829,6 +1837,13 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 						CollectionFormat: collectionFormat,
 						MinItems:         minItems,
 						Pattern:          pattern,
+						MultipleOf:       schema.MultipleOf,
+						Maximum:          schema.Maximum,
+						ExclusiveMaximum: schema.ExclusiveMaximum,
+						Minimum:          schema.Minimum,
+						ExclusiveMinimum: schema.ExclusiveMinimum,
+						MaxLength:        schema.MaxLength,
+						MinLength:        schema.MinLength,
 						extensions:       extensions,
 					})
 				}

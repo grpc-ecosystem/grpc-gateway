@@ -160,6 +160,13 @@ type openapiParameterObject struct {
 	MinItems         *int                `json:"minItems,omitempty" yaml:"minItems,omitempty"`
 	MaxItems         *int                `json:"maxItems,omitempty" yaml:"maxItems,omitempty"`
 	Pattern          string              `json:"pattern,omitempty" yaml:"pattern,omitempty"`
+	MultipleOf       float64             `json:"multipleOf,omitempty" yaml:"multipleOf,omitempty"`
+	Maximum          *float64            `json:"maximum,omitempty" yaml:"maximum,omitempty"`
+	ExclusiveMaximum bool                `json:"exclusiveMaximum,omitempty" yaml:"exclusiveMaximum,omitempty"`
+	Minimum          *float64            `json:"minimum,omitempty" yaml:"minimum,omitempty"`
+	ExclusiveMinimum bool                `json:"exclusiveMinimum,omitempty" yaml:"exclusiveMinimum,omitempty"`
+	MaxLength        uint64              `json:"maxLength,omitempty" yaml:"maxLength,omitempty"`
+	MinLength        uint64              `json:"minLength,omitempty" yaml:"minLength,omitempty"`
 	XExample         RawExample          `json:"x-example,omitempty" yaml:"x-example,omitempty"`
 
 	// Or you can explicitly refer to another type. If this is defined all
