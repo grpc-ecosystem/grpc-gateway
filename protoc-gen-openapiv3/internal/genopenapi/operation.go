@@ -126,7 +126,7 @@ func buildParameters(b *schemaBuilder, m *descriptor.Method, binding *descriptor
 	if m.RequestType == nil {
 		return params
 	}
-	cycle := newQueryCycleChecker(b.reg.GetRecursiveDepth())
+	cycle := make(queryCycleChecker)
 	for _, field := range m.RequestType.Fields {
 		if !isVisible(fieldVisibility(field), b.reg) {
 			// Field is hidden by visibility rules, skip.
@@ -163,10 +163,11 @@ func buildParameters(b *schemaBuilder, m *descriptor.Method, binding *descriptor
 //   - Repeated messages are skipped — they have no natural query-string
 //     representation.
 //
-// Cycles are bounded by the registry's recursion depth: if recursing into a
-// message would exceed the limit on the current path, the recursion is
-// truncated at that point and a log line is emitted. Truncating beats failing
-// because a partially-flattened spec is still useful.
+// A message that contains itself, directly or through other messages, has no
+// complete list of parameters. Each message is expanded once per path: a field
+// that leads back to a message being expanded is left out and a log line is
+// emitted. Truncating beats failing because a partially-flattened spec is
+// still useful.
 //
 // parentDeprecated propagates deprecation from an ancestor field: if a
 // message-typed field is deprecated, all flattened child parameters inherit
@@ -178,7 +179,7 @@ func buildParameters(b *schemaBuilder, m *descriptor.Method, binding *descriptor
 // pathParams are the path parameters nested under field, relative to field's
 // message (see subPathParams). Nested fields bound to one of them are already
 // emitted as path parameters, so they are skipped.
-func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, parentDeprecated bool, pathParams []descriptor.Parameter, cycle *queryCycleChecker) []*ParameterRef {
+func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, parentDeprecated bool, pathParams []descriptor.Parameter, cycle queryCycleChecker) []*ParameterRef {
 	name := prefix + jsonName(field)
 	deprecated := parentDeprecated || fieldDeprecated(field)
 
@@ -208,8 +209,8 @@ func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, 
 			return nil
 		default:
 			if !cycle.enter(msg.FQMN()) {
-				grpclog.Infof("protoc-gen-openapiv3: query parameter %q exceeds recursion depth (%d); truncating",
-					name, cycle.limit)
+				grpclog.Infof("protoc-gen-openapiv3: query parameter %q is a recursive use of %s; skipping",
+					name, msg.FQMN())
 				return nil
 			}
 			defer cycle.leave(msg.FQMN())
@@ -354,33 +355,24 @@ func isQueryValueMessage(typeName string) bool {
 	return wellKnownTypeSchema(typeName) != nil
 }
 
-// queryCycleChecker bounds recursion depth when flattening nested message
-// fields into query parameters. It tracks how many times each message has
-// been entered on the current path; the same message may appear multiple
-// times across sibling branches but only up to `limit` times along any one
-// chain of recursive calls.
-type queryCycleChecker struct {
-	depth map[string]int
-	limit int
-}
+// queryCycleChecker holds the messages being expanded on the current path
+// while nested message fields are flattened into query parameters. The same
+// message may appear in sibling branches, but not below itself: with two
+// recursive fields, every further level would double the parameters.
+type queryCycleChecker map[string]bool
 
-func newQueryCycleChecker(limit int) *queryCycleChecker {
-	return &queryCycleChecker{depth: make(map[string]int), limit: limit}
-}
-
-// enter records a recursion into the named message. It returns false (and
-// does not record) if entering would exceed the configured limit, so the
-// caller can stop without an unbalanced leave.
-func (c *queryCycleChecker) enter(fqmn string) bool {
-	if c.depth[fqmn] >= c.limit {
+// enter records a recursion into the named message. It returns false if the
+// message is already being expanded on the current path.
+func (c queryCycleChecker) enter(fqmn string) bool {
+	if c[fqmn] {
 		return false
 	}
-	c.depth[fqmn]++
+	c[fqmn] = true
 	return true
 }
 
-func (c *queryCycleChecker) leave(fqmn string) {
-	c.depth[fqmn]--
+func (c queryCycleChecker) leave(fqmn string) {
+	delete(c, fqmn)
 }
 
 // buildRequestBody constructs the requestBody for a binding. There are two
