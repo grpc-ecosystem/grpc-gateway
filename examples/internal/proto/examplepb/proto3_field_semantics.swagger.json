@@ -117,11 +117,7 @@
           "type": "string"
         }
       },
-      "additionalProperties": true,
-      "required": [
-        "typeUrl",
-        "value"
-      ]
+      "additionalProperties": true
     },
     "rpcStatus": {
       "type": "object",
