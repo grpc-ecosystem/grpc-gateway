@@ -379,6 +379,34 @@ In this setup:
 ❗ **NOTE:** Using `WithForwardResponseRewriter` is partially incompatible with OpenAPI annotations. Because response
 rewriting happens at runtime, it is not possible to represent that in `protoc-gen-openapiv2` output.
 
+### Rewrite the response body for one RPC
+
+Two RPCs can return the same message type. To wrap the response for just one
+of them, check `runtime.RPCMethod(ctx)` in the rewriter. The method name has
+the form `/package.Service/Method` and covers all HTTP bindings of that RPC.
+
+For example, to apply the `responseEnvelope` above only to `CreateUser`,
+register this rewriter when you create the mux.
+
+```go
+mux := runtime.NewServeMux(
+    runtime.WithForwardResponseRewriter(func(ctx context.Context, response proto.Message) (any, error) {
+        if method, ok := runtime.RPCMethod(ctx); ok && method == "/example.UserService/CreateUser" {
+            return responseEnvelope(ctx, response)
+        }
+        return response, nil
+    }),
+)
+```
+
+The type check in `responseEnvelope` still matters because the gateway also
+calls the rewriter for error responses. You can use the same method check
+in a `WithForwardResponseOption` callback to customize headers or status codes.
+
+This keeps the customization in your gateway setup. The `forward_*` variables
+in `*.pb.gw.go` are private to the generated Go package, and regenerating the
+gateway overwrites edits to those files.
+
 ## Error handler
 
 To override error handling for a `*runtime.ServeMux`, use the
