@@ -1678,6 +1678,19 @@ func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, r
 	return expandedPathParts, modifiedPathParams
 }
 
+// isHTTPBodyResponse reports whether the response body of a binding is a
+// google.api.HttpBody: the field selected by response_body if there is one,
+// the response message otherwise. A repeated HttpBody field is not, since the
+// runtime writes it as a JSON array.
+func isHTTPBodyResponse(meth *descriptor.Method, b *descriptor.Binding) bool {
+	if b.ResponseBody == nil || len(b.ResponseBody.FieldPath) == 0 {
+		return meth.ResponseType.FQMN() == ".google.api.HttpBody"
+	}
+	field := b.ResponseBody.FieldPath[len(b.ResponseBody.FieldPath)-1].Target
+	return field.GetTypeName() == ".google.api.HttpBody" &&
+		field.GetLabel() != descriptorpb.FieldDescriptorProto_LABEL_REPEATED
+}
+
 func renderServices(services []*descriptor.Service, paths *openapiPathsObject, reg *descriptor.Registry, requestResponseRefs, customRefs refMap, msgs []*descriptor.Message, defs openapiDefinitionsObject) error {
 	for _, svc := range services {
 		// Correctness of methIdx depends on 'svc.Methods' containing the methods in the same order as the 'service.Method' array.
@@ -2043,13 +2056,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					// schema.Properties{} renders it as
 					// well, without a definition
 					wknSchemaCore, isWkn := wktSchemas[meth.ResponseType.FQMN()]
-					if meth.ResponseType.FQMN() == ".google.api.HttpBody" {
-						// The runtime writes the data of an HttpBody as the raw
-						// response body, not as a JSON object.
-						responseSchema.Type = "string"
-						responseSchema.Format = "binary"
-						responseSchema.Title = "Free form byte stream"
-					} else if !isWkn {
+					if !isWkn {
 						if err := responseSchema.setRefFromFQN(meth.ResponseType.FQMN(), reg); err != nil {
 							return err
 						}
@@ -2071,8 +2078,21 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 						desc = fieldProtoComments(reg, lastField.Target.Message, lastField.Target)
 					}
 				}
+				isHTTPBody := isHTTPBodyResponse(meth, b)
+				if isHTTPBody {
+					// The runtime writes the data of an HttpBody as the raw
+					// response body, not as a JSON object.
+					responseSchema.Ref = ""
+					responseSchema.Type = "string"
+					responseSchema.Format = "binary"
+					responseSchema.Required = nil
+					if responseSchema.Title == "" {
+						responseSchema.Title = "Free form byte stream"
+					}
+				}
 				if meth.GetServerStreaming() {
 					desc += "(streaming responses)"
+					messageSchema := responseSchema
 					swgRef, _ := fullyQualifiedNameToOpenAPIName(meth.ResponseType.FQMN(), reg)
 
 					props := openapiSchemaObjectProperties{
@@ -2102,10 +2122,8 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					}
 
 					// Special case HttpBody responses, they will be unformatted bytes
-					if meth.ResponseType.FQMN() == ".google.api.HttpBody" {
-						responseSchema.Type = "string"
-						responseSchema.Format = "binary"
-						responseSchema.Title = "Free form byte stream"
+					if isHTTPBody {
+						responseSchema = messageSchema
 						// The error response is still JSON, but technically the full response
 						// is still unformatted, so don't include the error response structure.
 						props = nil
