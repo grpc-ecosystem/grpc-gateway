@@ -1,0 +1,110 @@
+file_to_generate: "jobs/v1/jobs.proto"
+proto_file: {
+  name: "google/protobuf/any.proto"
+  package: "google.protobuf"
+  message_type: {
+    name: "Any"
+    field: {
+      name: "type_url"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "typeUrl"
+    }
+    field: {
+      name: "value"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_BYTES
+      json_name: "value"
+    }
+  }
+  options: {
+    go_package: "google.golang.org/protobuf/types/known/anypb"
+  }
+  syntax: "proto3"
+}
+proto_file: {
+  name: "google/rpc/status.proto"
+  package: "google.rpc"
+  dependency: "google/protobuf/any.proto"
+  message_type: {
+    name: "Status"
+    field: {
+      name: "code"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_INT32
+      json_name: "code"
+    }
+    field: {
+      name: "message"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "message"
+    }
+    field: {
+      name: "details"
+      number: 3
+      label: LABEL_REPEATED
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.Any"
+      json_name: "details"
+    }
+  }
+  options: {
+    go_package: "google.golang.org/genproto/googleapis/rpc/status;status"
+  }
+  syntax: "proto3"
+}
+proto_file: {
+  name: "jobs/v1/jobs.proto"
+  package: "jobs.v1"
+  dependency: "google/rpc/status.proto"
+  message_type: {
+    name: "GetJobRequest"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+  }
+  message_type: {
+    name: "Job"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+    field: {
+      name: "error"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".google.rpc.Status"
+      json_name: "error"
+    }
+  }
+  service: {
+    name: "JobService"
+    method: {
+      name: "GetJob"
+      input_type: ".jobs.v1.GetJobRequest"
+      output_type: ".jobs.v1.Job"
+      options: {
+        [google.api.http]: {
+          get: "/v1/jobs/{id}"
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "github.com/example/jobs/v1;jobsv1"
+  }
+  syntax: "proto3"
+}
