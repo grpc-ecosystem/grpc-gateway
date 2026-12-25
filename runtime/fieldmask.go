@@ -24,17 +24,32 @@ func getFieldByName(fields protoreflect.FieldDescriptors, name string) protorefl
 	return fields.ByName(protoreflect.Name(name))
 }
 
+const (
+	// fieldMaskMinPathBytes is the number of path bytes that
+	// FieldMaskFromRequestBody may always generate, however small the body is.
+	// It equals the default maximum message size a gRPC server receives.
+	fieldMaskMinPathBytes = 4 << 20
+	// fieldMaskPathBytesPerBodyByte raises that limit for large bodies, so that
+	// the limit stays linear in the size of the input.
+	fieldMaskPathBytesPerBodyByte = 8
+)
+
 // FieldMaskFromRequestBody creates a FieldMask printing all complete paths from the JSON body.
+// Each path repeats the names of all of its ancestors, so it returns an error when
+// the paths would take more than 4 MiB and more than 8 times the bytes read from r.
 func FieldMaskFromRequestBody(r io.Reader, msg proto.Message) (*field_mask.FieldMask, error) {
 	fm := &field_mask.FieldMask{}
 	var root interface{}
 
-	if err := json.NewDecoder(r).Decode(&root); err != nil {
+	body := &countingReader{r: r}
+	if err := json.NewDecoder(body).Decode(&root); err != nil {
 		if errors.Is(err, io.EOF) {
 			return fm, nil
 		}
 		return nil, err
 	}
+
+	budget := &pathBudget{limit: max(fieldMaskMinPathBytes, fieldMaskPathBytesPerBodyByte*body.n)}
 
 	queue := []fieldMaskPathItem{{node: root, msg: msg.ProtoReflect()}}
 	for len(queue) > 0 {
@@ -57,12 +72,16 @@ func FieldMaskFromRequestBody(r io.Reader, msg proto.Message) (*field_mask.Field
 				}
 
 				if isDynamicProtoMessage(fd.Message()) {
-					for _, p := range buildPathsBlindly(string(fd.FullName().Name()), v) {
-						newPath := p
-						if item.path != "" {
-							newPath = item.path + "." + newPath
-						}
-						queue = append(queue, fieldMaskPathItem{path: newPath})
+					name := string(fd.FullName().Name())
+					if item.path != "" {
+						name = item.path + "." + name
+					}
+					paths, err := buildPathsBlindly(name, v, budget)
+					if err != nil {
+						return nil, err
+					}
+					for _, p := range paths {
+						queue = append(queue, fieldMaskPathItem{path: p})
 					}
 					continue
 				}
@@ -78,6 +97,9 @@ func FieldMaskFromRequestBody(r io.Reader, msg proto.Message) (*field_mask.Field
 					if item.path != "" {
 						newPath = item.path + "." + newPath
 					}
+					if err := budget.take(len(newPath)); err != nil {
+						return nil, err
+					}
 					queue = append(queue, fieldMaskPathItem{path: newPath})
 					continue
 				}
@@ -89,6 +111,9 @@ func FieldMaskFromRequestBody(r io.Reader, msg proto.Message) (*field_mask.Field
 					child.path = string(fd.FullName().Name())
 				} else {
 					child.path = item.path + "." + string(fd.FullName().Name())
+				}
+				if err := budget.take(len(child.path)); err != nil {
+					return nil, err
 				}
 
 				switch {
@@ -126,15 +151,44 @@ func isDynamicProtoMessage(md protoreflect.MessageDescriptor) bool {
 	return md != nil && (md.FullName() == "google.protobuf.Struct" || md.FullName() == "google.protobuf.Value")
 }
 
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// pathBudget limits the total length of the paths generated for one FieldMask.
+type pathBudget struct {
+	limit, used int64
+}
+
+func (b *pathBudget) take(n int) error {
+	b.used += int64(n)
+	if b.used > b.limit {
+		return fmt.Errorf("field mask paths are too long: more than %d bytes", b.limit)
+	}
+	return nil
+}
+
 // buildPathsBlindly does not attempt to match proto field names to the
 // json value keys.  Instead it relies completely on the structure of
 // the unmarshalled json contained within in.
 // Returns a slice containing all subpaths with the root at the
-// passed in name and json value.
-func buildPathsBlindly(name string, in interface{}) []string {
+// passed in name and json value. The length of every returned path is taken
+// from budget before the path is built.
+func buildPathsBlindly(name string, in interface{}, budget *pathBudget) ([]string, error) {
 	m, ok := in.(map[string]interface{})
 	if !ok || len(m) == 0 {
-		return []string{name}
+		if err := budget.take(len(name)); err != nil {
+			return nil, err
+		}
+		return []string{name}, nil
 	}
 
 	// A google.protobuf.Struct/Value field carries arbitrary client JSON, so
@@ -173,6 +227,9 @@ func buildPathsBlindly(name string, in interface{}) []string {
 				segments = append(segments, p.segment)
 				n += len(p.segment) + 1
 			}
+			if err := budget.take(n - 1); err != nil {
+				return nil, err
+			}
 			var b strings.Builder
 			b.Grow(n - 1)
 			for i := len(segments) - 1; i >= 0; i-- {
@@ -184,7 +241,7 @@ func buildPathsBlindly(name string, in interface{}) []string {
 			paths = append(paths, b.String())
 		}
 	}
-	return paths
+	return paths, nil
 }
 
 // fieldMaskPathItem stores an in-progress deconstruction of a path for a fieldmask
