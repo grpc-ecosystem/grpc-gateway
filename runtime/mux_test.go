@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -889,6 +890,62 @@ var defaultRouteMatcherTests = []struct {
 		"v1/b/:name/do",
 		false,
 	},
+}
+
+// Regression test for #7866: which handler answers a request whose last path component carries a
+// ":verb" suffix must not depend on the order the patterns were registered in.
+func kindOf(pattern string) string {
+	if strings.HasSuffix(pattern, ":cancel") || strings.HasSuffix(pattern, ":verify") {
+		return "verb"
+	}
+	return "variable"
+}
+
+func TestServeMux_VerbPatternTakesPrecedenceOverVerblessVariable(t *testing.T) {
+	tests := []struct {
+		name    string
+		first   string
+		second  string
+		reqPath string
+		wantHit string
+	}{
+		{"verb registered first", "/v1/{name}:cancel", "/v1/{id}", "/v1/foo:cancel", "verb"},
+		{"verb registered second", "/v1/{id}", "/v1/{name}:cancel", "/v1/foo:cancel", "verb"},
+		{"no verb suffix, verbless pattern answers", "/v1/{name}:cancel", "/v1/{id}", "/v1/foo", "variable"},
+		{"multi-segment verb registered first", "/v1/{name=users/*}:verify", "/v1/{id=users/*}", "/v1/users/bob:verify", "verb"},
+		{"multi-segment verb registered second", "/v1/{id=users/*}", "/v1/{name=users/*}:verify", "/v1/users/bob:verify", "verb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var hitName atomic.Value
+			serve := func(name string) runtime.HandlerFunc {
+				return func(_ http.ResponseWriter, _ *http.Request, _ map[string]string) {
+					hitName.Store(name)
+				}
+			}
+			mux := runtime.NewServeMux()
+			regs := [2]struct {
+				pattern string
+				name    string
+			}{
+				{tt.first, kindOf(tt.first)},
+				{tt.second, kindOf(tt.second)},
+			}
+			for _, reg := range regs {
+				if err := mux.HandlePath(http.MethodGet, reg.pattern, serve(reg.name)); err != nil {
+					t.Fatalf("mux.HandlePath(%q) failed with %v; want success", reg.pattern, err)
+				}
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tt.reqPath, nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("mux.ServeHTTP(%q) returned %d; want %d", tt.reqPath, w.Code, http.StatusOK)
+			}
+			if got, _ := hitName.Load().(string); got != tt.wantHit {
+				t.Errorf("handler reached %q; want %q", got, tt.wantHit)
+			}
+		})
+	}
 }
 
 func TestServeMux_HandlePath(t *testing.T) {

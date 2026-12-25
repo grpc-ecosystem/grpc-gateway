@@ -467,7 +467,21 @@ func (s *ServeMux) Handle(meth string, pat Pattern, h HandlerFunc) {
 	if len(s.middlewares) > 0 {
 		h = chainMiddlewares(s.middlewares)(h)
 	}
-	s.handlers[meth] = append([]handler{{pat: pat, h: h, raw: raw}}, s.handlers[meth]...)
+	// A pattern with a verb claims the ":verb" suffix of the last path component,
+	// but a verbless pattern whose variable covers the last component matches that
+	// suffix as part of the variable too. Keep verb patterns ahead of the verbless
+	// ones so which handler answers a request does not depend on registration
+	// order, while each group keeps its most recently registered pattern first.
+	at := 0
+	if pat.Verb() == "" {
+		for _, existing := range s.handlers[meth] {
+			if existing.pat.Verb() == "" {
+				break
+			}
+			at++
+		}
+	}
+	s.handlers[meth] = append(s.handlers[meth][:at], append([]handler{{pat: pat, h: h, raw: raw}}, s.handlers[meth][at:]...)...)
 }
 
 // HandlePath allows users to configure custom path handlers.
