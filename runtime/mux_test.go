@@ -1572,6 +1572,35 @@ func TestServeMux_RoutingMissAllocs(t *testing.T) {
 	}
 }
 
+// Patterns whose verb the path ends with, but which do not match otherwise,
+// must share one copy of the path without the verb. This is about the patterns
+// of the request's own method and those of the other methods.
+func TestServeMux_VerbMissAllocs(t *testing.T) {
+	const routes = 100
+	mux := runtime.NewServeMux()
+	for i := 0; i < routes; i++ {
+		if err := mux.HandlePath(http.MethodPost, fmt.Sprintf("/v1/svc%d/{id}:cancel", i), func(http.ResponseWriter, *http.Request, map[string]string) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, method := range []string{http.MethodPost, http.MethodGet} {
+		req := httptest.NewRequest(method, "/v1/unknown/abc:cancel", nil)
+		var code int
+		allocs := testing.AllocsPerRun(100, func() {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			code = w.Code
+		})
+		if code != http.StatusNotFound {
+			t.Errorf("%s: status = %d; want %d", method, code, http.StatusNotFound)
+		}
+		if allocs >= routes {
+			t.Errorf("%s on a mux with %d POST routes: %v allocations; want fewer than one per route", method, routes, allocs)
+		}
+	}
+}
+
 // BenchmarkMuxServeHTTP routes a request whose path splits into many
 // components against a mux with many registered patterns, none of which match.
 // The routing cost has to stay proportional to the path, not to the path
