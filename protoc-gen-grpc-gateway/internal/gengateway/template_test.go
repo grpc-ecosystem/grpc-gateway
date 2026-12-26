@@ -1844,3 +1844,23 @@ func TestApplyTemplateNestedRepeatedPathParam(t *testing.T) {
 		})
 	}
 }
+
+func TestFieldMaskFieldNameClash(t *testing.T) {
+	// protoc-gen-go calls the struct field Reset_ because messages have a Reset method.
+	b := binding{Binding: &descriptor.Binding{Method: &descriptor.Method{
+		RequestType: &descriptor.Message{Fields: []*descriptor.Field{{
+			FieldDescriptorProto: &descriptorpb.FieldDescriptorProto{
+				Name:     proto.String("reset"),
+				TypeName: proto.String(".google.protobuf.FieldMask"),
+			},
+			GoName: "Reset_",
+		}}},
+	}}}
+	if got, want := b.FieldMaskField(), "Reset_"; got != want {
+		t.Errorf("FieldMaskField() = %q; want %q", got, want)
+	}
+	b.UseOpaqueAPI = true
+	if got, want := b.FieldMaskField(), "Reset"; got != want {
+		t.Errorf("FieldMaskField() with the opaque API = %q; want %q", got, want)
+	}
+}

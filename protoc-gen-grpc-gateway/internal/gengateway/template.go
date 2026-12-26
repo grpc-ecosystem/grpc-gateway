@@ -162,7 +162,10 @@ func (b binding) FieldMaskField() string {
 		}
 	}
 	if fieldMaskField != nil {
-		return casing.Camel(fieldMaskField.GetName())
+		if b.UseOpaqueAPI {
+			return casing.Camel(fieldMaskField.GetName())
+		}
+		return descriptor.FieldPathComponent{Name: fieldMaskField.GetName(), Target: fieldMaskField}.AssignableExpr()
 	}
 	return ""
 }
