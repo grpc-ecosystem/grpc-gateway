@@ -1,0 +1,87 @@
+file_to_generate: "test/service/v1/service.proto"
+proto_file: {
+  name: "test/service/v1/service.proto"
+  package: "test.service.v1"
+  message_type: {
+    name: "TitleMessage"
+    field: {
+      name: "value"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "value"
+    }
+    options: {
+      [grpc.gateway.protoc_gen_openapiv2.options.openapiv2_schema]: {
+        json_schema: {
+          title: "Annotated"
+        }
+      }
+    }
+  }
+  message_type: {
+    name: "ExtensionMessage"
+    field: {
+      name: "value"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "value"
+    }
+    field: {
+      name: "custom"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".test.service.v1.CustomMessage"
+      json_name: "custom"
+    }
+    options: {
+      [grpc.gateway.protoc_gen_openapiv2.options.openapiv2_schema]: {
+        json_schema: {
+          extensions: {
+            key: "x-internal"
+            value: { string_value: "yes" }
+          }
+        }
+      }
+    }
+  }
+  message_type: {
+    name: "CustomMessage"
+    field: {
+      name: "value"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "value"
+    }
+    options: {
+      [grpc.gateway.protoc_gen_openapiv2.options.openapiv2_schema]: {
+        json_schema: {
+          extensions: {
+            key: "x-go-type"
+            value: { string_value: "custom.Type" }
+          }
+        }
+      }
+    }
+  }
+  service: {
+    name: "TestService"
+    method: {
+      name: "Test"
+      input_type: ".test.service.v1.TitleMessage"
+      output_type: ".test.service.v1.ExtensionMessage"
+      options: {
+        [google.api.http]: {
+          post: "/v1/test"
+          body: "*"
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "github.com/grpc-ecosystem/grpc-gateway/v2/test/service/v1;servicev1"
+  }
+}
