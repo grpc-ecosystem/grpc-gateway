@@ -1838,8 +1838,10 @@ func TestApplyTemplateNestedRepeatedPathParam(t *testing.T) {
 			if n := strings.Count(got, want); n != 2 {
 				t.Errorf("applyTemplate(...) contains %q %d times; want 2 (remote and local handler)\n%s", want, n, got)
 			}
-			if strings.Contains(got, `runtime.PopulateFieldFromPath(&protoReq, "inner.ids", val)`) {
-				t.Errorf("applyTemplate(...) populates %q with the whole unsplit value\n%s", "inner.ids", got)
+			// The values must replace those from the request body, not be added to them.
+			want = `runtime.PopulateRepeatedFieldFromPath(&protoReq, "inner.ids", vals)`
+			if n := strings.Count(got, want); n != 2 {
+				t.Errorf("applyTemplate(...) contains %q %d times; want 2 (remote and local handler)\n%s", want, n, got)
 			}
 		})
 	}
