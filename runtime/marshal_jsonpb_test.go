@@ -1275,6 +1275,43 @@ func TestJSONPbDecoderSymbolicEnum(t *testing.T) {
 	}
 }
 
+func TestJSONPbDiscardUnknownEnumItems(t *testing.T) {
+	m := runtime.JSONPb{UnmarshalOptions: protojson.UnmarshalOptions{DiscardUnknown: true}}
+	got := examplepb.NumericEnum_ONE
+	if err := m.Unmarshal([]byte(`"UNKNOWN"`), &got); err != nil || got != examplepb.NumericEnum_ONE {
+		t.Errorf("Unmarshal of unknown name = %v, %v; want ONE, nil", got, err)
+	}
+	if err := m.Unmarshal([]byte(`"UNKNOWN" 1`), &got); err == nil {
+		t.Error("Unmarshal accepted trailing data after a discarded enum")
+	}
+
+	const list = `["ONE","UNKNOWN","ZERO",42]`
+	const object = `{"keep":"ZERO","skip":"UNKNOWN","number":42}`
+
+	// Decoding a field selected by the HTTP body should give the same values
+	// as decoding that field inside the request message.
+	var want examplepb.ABitOfEverything
+	if err := m.Unmarshal([]byte(`{"repeatedEnumValue":`+list+`,"mapValue":`+object+`}`), &want); err != nil {
+		t.Fatal(err)
+	}
+
+	var items []examplepb.NumericEnum
+	if err := m.NewDecoder(strings.NewReader(list)).Decode(&items); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(want.GetRepeatedEnumValue(), items); diff != "" {
+		t.Errorf("repeated enum mismatch (-want +got):\n%s", diff)
+	}
+
+	var entries map[string]examplepb.NumericEnum
+	if err := m.Unmarshal([]byte(object), &entries); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(want.GetMapValue(), entries); diff != "" {
+		t.Errorf("enum map mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestJSONPbUnmarshalRejectsTrailingData(t *testing.T) {
 	// Unmarshal is handed one whole message, so anything after the first JSON
 	// value is a malformed body. protojson and encoding/json both refuse it.
