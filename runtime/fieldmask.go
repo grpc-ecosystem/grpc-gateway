@@ -59,6 +59,16 @@ func FieldMaskFromRequestBody(r io.Reader, msg proto.Message) (*field_mask.Field
 
 		m, ok := item.node.(map[string]interface{})
 		switch {
+		case ok && item.path == "" && isDynamicProtoMessage(item.msg.Descriptor()):
+			// When the PATCH body itself is a Struct or Value, its JSON keys
+			// are already the first path segments, even a key named "fields".
+			for k, v := range m {
+				paths, err := buildPathsBlindly(k, v, budget)
+				if err != nil {
+					return nil, err
+				}
+				fm.Paths = append(fm.Paths, paths...)
+			}
 		case ok && len(m) > 0:
 			// if the item is an object, then enqueue all of its children
 			for k, v := range m {
