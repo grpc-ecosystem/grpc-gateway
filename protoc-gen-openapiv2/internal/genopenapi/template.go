@@ -824,7 +824,13 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 		schema.MinProperties = protoSchema.MinProperties
 		schema.Required = protoSchema.Required
 		schema.XNullable = protoSchema.XNullable
-		schema.extensions = protoSchema.extensions
+		// Keep the generated x-go-type extension unless the options set their own.
+		for _, ext := range protoSchema.extensions {
+			schema.extensions = slices.DeleteFunc(schema.extensions, func(e extension) bool {
+				return e.key == ext.key
+			})
+			schema.extensions = append(schema.extensions, ext)
+		}
 		if protoSchema.schemaCore.Type != "" || protoSchema.schemaCore.Ref != "" {
 			schema.schemaCore = protoSchema.schemaCore
 		}

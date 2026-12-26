@@ -1,0 +1,56 @@
+swagger: "2.0"
+info:
+  title: test/service/v1/service.proto
+  version: version not set
+tags:
+- name: TestService
+consumes:
+- application/json
+produces:
+- application/json
+paths:
+  /v1/test:
+    post:
+      operationId: TestService_Test
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/v1ExtensionMessage'
+      parameters:
+      - name: body
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1TitleMessage'
+      tags:
+      - TestService
+definitions:
+  v1CustomMessage:
+    type: object
+    properties:
+      value:
+        type: string
+    x-go-type: custom.Type
+  v1ExtensionMessage:
+    type: object
+    properties:
+      value:
+        type: string
+      custom:
+        $ref: '#/definitions/v1CustomMessage'
+    x-go-type:
+      import:
+        package: "github.com/grpc-ecosystem/grpc-gateway/v2/test/service/v1"
+      type: "ExtensionMessage"
+    x-internal: "yes"
+  v1TitleMessage:
+    type: object
+    properties:
+      value:
+        type: string
+    title: Annotated
+    x-go-type:
+      import:
+        package: "github.com/grpc-ecosystem/grpc-gateway/v2/test/service/v1"
+      type: "TitleMessage"
