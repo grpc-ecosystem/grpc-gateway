@@ -433,6 +433,115 @@ func TestGenerateCommentsAfterEmptyService(t *testing.T) {
 	}
 }
 
+func TestGenerateIgnoreComments(t *testing.T) {
+	t.Parallel()
+
+	const in = `
+	file_to_generate: "library.proto"
+	proto_file: {
+		name: "library.proto"
+		package: "example"
+		message_type: {
+			name: "GetBookRequest"
+			field: { name: "id" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "id" }
+			field: { name: "format" number: 2 label: LABEL_OPTIONAL type: TYPE_ENUM type_name: ".example.Format" json_name: "format" }
+			field: { name: "shelf" number: 3 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "shelf" options: {
+				[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field]: { description: "Kept" } } }
+		}
+		message_type: {
+			name: "GetBookReply"
+			field: { name: "book" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Book" json_name: "book" }
+		}
+		message_type: {
+			name: "SaveBookRequest"
+			field: { name: "book" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Book" json_name: "book" }
+		}
+		message_type: {
+			name: "Book"
+			field: { name: "name" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "name" }
+			field: { name: "author" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "author" }
+		}
+		enum_type: { name: "Format" value: { name: "PDF" number: 0 } value: { name: "EPUB" number: 1 } options: {
+			[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_enum]: { title: "Kept title" } } }
+		service: {
+			name: "Library"
+			method: {
+				name: "GetBook"
+				input_type: ".example.GetBookRequest"
+				output_type: ".example.GetBookReply"
+				options: { [google.api.http]: { get: "/v1/shelves/{shelf}/books/{id}" response_body: "book" } }
+			}
+			method: {
+				name: "SaveBook"
+				input_type: ".example.SaveBookRequest"
+				output_type: ".example.Book"
+				options: { [google.api.http]: { post: "/v1/books" body: "book" } }
+			}
+			method: {
+				name: "PatchBook"
+				input_type: ".example.SaveBookRequest"
+				output_type: ".example.Book"
+				options: { [google.api.http]: { patch: "/v1/books/{book.name}" body: "*" } }
+			}
+		}
+		options: { go_package: "github.com/example/x" }
+		syntax: "proto3"
+		source_code_info: {
+			location: { path: [4, 0, 2, 0] span: [1, 2, 3] leading_comments: " Path parameter comment.\n" }
+			location: { path: [4, 0, 2, 1] span: [1, 2, 3] leading_comments: " Query parameter comment.\n" }
+			location: { path: [4, 0, 2, 2] span: [1, 2, 3] leading_comments: " Shelf comment.\n" }
+			location: { path: [4, 1, 2, 0] span: [1, 2, 3] leading_comments: " Response body comment.\n" }
+			location: { path: [4, 2, 2, 0] span: [1, 2, 3] leading_comments: " Body field comment.\n" }
+			location: { path: [4, 3, 2, 1] span: [1, 2, 3] leading_comments: " Property comment.\n" }
+			location: { path: [5, 0, 2, 1] span: [1, 2, 3] trailing_comments: " Enum value comment.\n" }
+			location: { path: [6, 0, 2, 0] span: [1, 2, 3] leading_comments: " Method comment.\n" }
+		}
+	}`
+
+	var req pluginpb.CodeGeneratorRequest
+	if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+		t.Fatalf("failed to unmarshal request: %s", err)
+	}
+
+	generate := func(ignoreComments bool) string {
+		reg := descriptor.NewRegistry()
+		reg.SetIgnoreComments(ignoreComments)
+		if err := reg.Load(&req); err != nil {
+			t.Fatalf("failed to load request: %s", err)
+		}
+		f, err := reg.LookupFile("library.proto")
+		if err != nil {
+			t.Fatalf("failed to lookup file: %s", err)
+		}
+		resp, err := genopenapi.New(reg, genopenapi.FormatJSON).Generate([]*descriptor.File{f})
+		if err != nil {
+			t.Fatalf("failed to generate targets: %s", err)
+		}
+		if len(resp) != 1 {
+			t.Fatalf("expected 1 response file, got %d", len(resp))
+		}
+		return resp[0].GetContent()
+	}
+	withComments, withoutComments := generate(false), generate(true)
+
+	for _, place := range []string{"Path parameter", "Query parameter", "Response body", "Body field", "Property", "Enum value", "Method"} {
+		t.Run(place, func(t *testing.T) {
+			comment := place + " comment."
+			if !strings.Contains(withComments, comment) {
+				t.Errorf("missing %q with default options", comment)
+			}
+			if strings.Contains(withoutComments, comment) {
+				t.Errorf("found %q with ignore_comments enabled", comment)
+			}
+		})
+	}
+	for _, want := range []string{`"description": "Kept"`, `"title": "Kept title"`} {
+		if !strings.Contains(withoutComments, want) {
+			t.Errorf("missing annotation %s with ignore_comments enabled", want)
+		}
+	}
+}
+
 func TestGenerateRPCOrderPreserved(t *testing.T) {
 	t.Parallel()
 
