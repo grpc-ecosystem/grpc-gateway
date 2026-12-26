@@ -412,26 +412,32 @@ func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (pro
 		}
 		return protoreflect.ValueOfBool(v), nil
 	case protoreflect.EnumKind:
-		enum, err := protoregistry.GlobalTypes.FindEnumByName(fieldDescriptor.Enum().FullName())
-		if err != nil {
-			if errors.Is(err, protoregistry.NotFound) {
-				return protoreflect.Value{}, fmt.Errorf("enum %q is not registered", fieldDescriptor.Enum().FullName())
+		enum := fieldDescriptor.Enum()
+		// Dynamic messages may define enums outside the global registry.
+		// Only an unresolved reference needs a lookup by name.
+		if enum.IsPlaceholder() {
+			typ, err := protoregistry.GlobalTypes.FindEnumByName(enum.FullName())
+			if err != nil {
+				if errors.Is(err, protoregistry.NotFound) {
+					return protoreflect.Value{}, fmt.Errorf("enum %q is not registered", enum.FullName())
+				}
+				return protoreflect.Value{}, fmt.Errorf("failed to look up enum: %w", err)
 			}
-			return protoreflect.Value{}, fmt.Errorf("failed to look up enum: %w", err)
+			enum = typ.Descriptor()
 		}
 		// Look for enum by name
-		v := enum.Descriptor().Values().ByName(protoreflect.Name(value))
+		v := enum.Values().ByName(protoreflect.Name(value))
 		if v == nil {
 			i, err := parseInt(value, 32)
 			if err != nil {
 				return protoreflect.Value{}, fmt.Errorf("%q is not a valid value", value)
 			}
 			// Look for enum by number
-			if v = enum.Descriptor().Values().ByNumber(protoreflect.EnumNumber(i)); v == nil {
+			if v = enum.Values().ByNumber(protoreflect.EnumNumber(i)); v == nil {
 				// A proto3 enum is open: numeric values unknown to this
 				// descriptor are still valid and must be preserved, the way
 				// protojson accepts them. Closed (proto2) enums reject them.
-				if !fieldDescriptor.Enum().IsClosed() {
+				if !enum.IsClosed() {
 					return protoreflect.ValueOfEnum(protoreflect.EnumNumber(i)), nil
 				}
 				return protoreflect.Value{}, fmt.Errorf("%q is not a valid value", value)
