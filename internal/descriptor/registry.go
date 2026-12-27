@@ -432,6 +432,11 @@ func (r *Registry) linkFieldMessages(gen *protogen.Plugin, filePaths []string) {
 			} else if pair.msg.File.GetSyntax() == "editions" && pgField.Oneof == nil {
 				pair.msg.Fields[i].EditionsExplicitPresence = pgField.Desc.HasPresence()
 			}
+			pair.msg.Fields[i].GoName = pgField.GoName
+			if pgField.Oneof != nil {
+				pair.msg.Fields[i].GoOneofName = pgField.Oneof.GoName
+				pair.msg.Fields[i].GoOneofWrapper = strings.TrimPrefix(pgField.GoIdent.GoName, pair.pgMsg.GoIdent.GoName+"_")
+			}
 		}
 	}
 }

@@ -261,6 +261,14 @@ type Field struct {
 	ForcePrefixedName bool
 	// EditionsExplicitPresence reports whether an editions scalar or enum outside a oneof has explicit presence.
 	EditionsExplicitPresence bool
+	// GoName is the name of the field in the generated Go struct. It isn't just the camel-cased
+	// name when that clashes with a method, e.g. "Descriptor_" for a field named descriptor.
+	GoName string
+	// GoOneofName is the name of the oneof of the field in the generated Go struct.
+	GoOneofName string
+	// GoOneofWrapper is the name of the Go type that holds the field in its oneof, without the
+	// prefix of the message, e.g. "Id" for Message_Id.
+	GoOneofWrapper string
 }
 
 // FQFN returns a fully qualified field name of this field.
@@ -382,7 +390,7 @@ func (p FieldPath) HasOneofMember() bool {
 func (p FieldPath) GetterExpr(msgExpr string) string {
 	expr := msgExpr
 	for _, c := range p {
-		expr += ".Get" + casing.Camel(c.Name) + "()"
+		expr += ".Get" + c.AssignableExpr() + "()"
 	}
 	return expr
 }
@@ -420,13 +428,12 @@ func (p FieldPath) AssignableExpr(msgExpr string, currentPackage string) string 
 		// Under the hood, proto3_optional uses oneof to signal to old proto3 clients
 		// that presence is tracked for this field. This oneof is known as a "synthetic" oneof.
 		if !c.Target.GetProto3Optional() && c.Target.OneofIndex != nil {
-			index := c.Target.OneofIndex
 			msg := c.Target.Message
-			oneOfName := casing.Camel(msg.GetOneofDecl()[*index].GetName())
-			oneofFieldName := msg.GoType(currentPackage) + "_" + c.AssignableExpr()
+			oneOfName, wrapper := c.oneofGoNames()
+			oneofFieldName := msg.GoType(currentPackage) + "_" + wrapper
 
 			if c.Target.ForcePrefixedName {
-				oneofFieldName = msg.File.Pkg() + "." + msg.GetName() + "_" + c.AssignableExpr()
+				oneofFieldName = msg.File.Pkg() + "." + msg.GetName() + "_" + wrapper
 			}
 
 			components = components + "." + oneOfName + ".(*" + oneofFieldName + ")"
@@ -457,13 +464,12 @@ func (p FieldPath) AssignableExprPrep(msgExpr string, currentPackage string) str
 		// Under the hood, proto3_optional uses oneof to signal to old proto3 clients
 		// that presence is tracked for this field. This oneof is known as a "synthetic" oneof.
 		if !c.Target.GetProto3Optional() && c.Target.OneofIndex != nil {
-			index := c.Target.OneofIndex
 			msg := c.Target.Message
-			oneOfName := casing.Camel(msg.GetOneofDecl()[*index].GetName())
-			oneofFieldName := msg.GoType(currentPackage) + "_" + c.AssignableExpr()
+			oneOfName, wrapper := c.oneofGoNames()
+			oneofFieldName := msg.GoType(currentPackage) + "_" + wrapper
 
 			if c.Target.ForcePrefixedName {
-				oneofFieldName = msg.File.Pkg() + "." + msg.GetName() + "_" + c.AssignableExpr()
+				oneofFieldName = msg.File.Pkg() + "." + msg.GetName() + "_" + wrapper
 			}
 
 			components = components + "." + oneOfName
@@ -559,15 +565,28 @@ type FieldPathComponent struct {
 
 // AssignableExpr returns an assignable expression in go for this field.
 func (c FieldPathComponent) AssignableExpr() string {
+	if c.Target != nil && c.Target.GoName != "" {
+		return c.Target.GoName
+	}
 	return casing.Camel(c.Name)
+}
+
+// oneofGoNames returns the Go names of the oneof the field is a member of and of the type that
+// holds the field in it, the latter without the prefix of the message.
+func (c FieldPathComponent) oneofGoNames() (oneof, wrapper string) {
+	if c.Target.GoOneofName != "" {
+		return c.Target.GoOneofName, c.Target.GoOneofWrapper
+	}
+	decl := c.Target.Message.GetOneofDecl()[c.Target.GetOneofIndex()]
+	return casing.Camel(decl.GetName()), c.AssignableExpr()
 }
 
 // ValueExpr returns an expression in go for this field.
 func (c FieldPathComponent) ValueExpr() string {
 	if c.Target.Message.File.proto2() {
-		return fmt.Sprintf("Get%s()", casing.Camel(c.Name))
+		return fmt.Sprintf("Get%s()", c.AssignableExpr())
 	}
-	return casing.Camel(c.Name)
+	return c.AssignableExpr()
 }
 
 var (

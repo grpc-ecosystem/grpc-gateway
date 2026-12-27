@@ -934,3 +934,45 @@ func assertStringSlice(t *testing.T, message string, got, want []string) {
 		}
 	}
 }
+
+func TestLoadUsesGoNamesOfProtocGenGo(t *testing.T) {
+	reg := NewRegistry()
+	loadFile(t, reg, `
+		name: 'example.proto'
+		package: 'example'
+		syntax: 'proto3'
+		options < go_package: 'example.com/example' >
+		message_type <
+			name: 'Request'
+			field < name: 'descriptor' number: 1 label: LABEL_OPTIONAL type: TYPE_STRING >
+			field < name: 'foo' number: 2 label: LABEL_OPTIONAL type: TYPE_STRING >
+			field < name: 'get_foo' number: 3 label: LABEL_OPTIONAL type: TYPE_STRING >
+			field < name: 'id' number: 4 label: LABEL_OPTIONAL type: TYPE_STRING oneof_index: 0 >
+			field < name: 'email' number: 5 label: LABEL_OPTIONAL type: TYPE_STRING oneof_index: 0 >
+			oneof_decl < name: 'string' >
+			nested_type < name: 'Id' >
+		>
+	`)
+	msg, err := reg.LookupMsg("", ".example.Request")
+	if err != nil {
+		t.Fatalf("reg.LookupMsg() failed with %v; want success", err)
+	}
+	for _, tc := range []struct{ field, assignable, getter string }{
+		{"descriptor", "req.Descriptor_", "req.GetDescriptor_()"},
+		{"foo", "req.Foo", "req.GetFoo()"},
+		{"get_foo", "req.GetFoo_", "req.GetGetFoo_()"},
+		{"id", "req.String_.(*Request_Id_).Id", "req.GetId()"},
+		{"email", "req.String_.(*Request_Email).Email", "req.GetEmail()"},
+	} {
+		path, err := reg.resolveFieldPath(msg, tc.field, true)
+		if err != nil {
+			t.Fatalf("reg.resolveFieldPath(%q) failed with %v; want success", tc.field, err)
+		}
+		if got := FieldPath(path).AssignableExpr("req", "example.com/example"); got != tc.assignable {
+			t.Errorf("AssignableExpr of %s = %q; want %q", tc.field, got, tc.assignable)
+		}
+		if got := FieldPath(path).GetterExpr("req"); got != tc.getter {
+			t.Errorf("GetterExpr of %s = %q; want %q", tc.field, got, tc.getter)
+		}
+	}
+}
