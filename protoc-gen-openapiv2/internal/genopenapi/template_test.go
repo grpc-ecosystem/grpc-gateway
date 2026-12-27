@@ -5990,6 +5990,92 @@ func TestTemplateToOpenAPIPathExpandSlashed(t *testing.T) {
 	}
 }
 
+// A field bound to an expanded path parameter must not become a query parameter,
+// however many path parameters the binding has.
+func TestExpandSlashedPathParametersNotInQuery(t *testing.T) {
+	msgDesc := &descriptorpb.DescriptorProto{Name: proto.String("Example")}
+	for i, name := range []string{"parent", "shelf", "book", "filter"} {
+		msgDesc.Field = append(msgDesc.Field, &descriptorpb.FieldDescriptorProto{
+			Name:   proto.String(name),
+			Label:  descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+			Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+			Number: proto.Int32(int32(i + 1)),
+		})
+	}
+	meth := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("GetExample"),
+		InputType:  proto.String("Example"),
+		OutputType: proto.String("Example"),
+	}
+	svc := &descriptorpb.ServiceDescriptorProto{
+		Name:   proto.String("ExampleService"),
+		Method: []*descriptorpb.MethodDescriptorProto{meth},
+	}
+	msg := &descriptor.Message{DescriptorProto: msgDesc}
+	// Append one by one, as the registry does. The slice then has a capacity of 4.
+	var pathParams []descriptor.Parameter
+	for i, fieldDesc := range msgDesc.Field {
+		field := &descriptor.Field{Message: msg, FieldDescriptorProto: fieldDesc}
+		msg.Fields = append(msg.Fields, field)
+		if i < 3 {
+			pathParams = append(pathParams, descriptor.Parameter{
+				FieldPath: descriptor.FieldPath{{Name: fieldDesc.GetName(), Target: field}},
+				Target:    field,
+			})
+		}
+	}
+	file := descriptor.File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+			Name:           proto.String("example.proto"),
+			MessageType:    []*descriptorpb.DescriptorProto{msgDesc},
+			Service:        []*descriptorpb.ServiceDescriptorProto{svc},
+			Options:        &descriptorpb.FileOptions{GoPackage: proto.String("example.com/path/to/example;example")},
+		},
+		GoPkg:    descriptor.GoPackage{Path: "example.com/path/to/example", Name: "example"},
+		Messages: []*descriptor.Message{msg},
+		Services: []*descriptor.Service{{
+			ServiceDescriptorProto: svc,
+			Methods: []*descriptor.Method{{
+				MethodDescriptorProto: meth,
+				RequestType:           msg,
+				ResponseType:          msg,
+				Bindings: []*descriptor.Binding{{
+					HTTPMethod: "GET",
+					PathTmpl: httprule.Template{
+						Version:  1,
+						OpCodes:  []int{0, 0},
+						Template: "/v1/{parent=projects/*}/shelves/{shelf}/books/{book}",
+					},
+					PathParams: pathParams,
+				}},
+			}},
+		}},
+	}
+
+	reg := descriptor.NewRegistry()
+	reg.SetExpandSlashedPathPatterns(true)
+	if err := AddErrorDefs(reg); err != nil {
+		t.Fatalf("AddErrorDefs(%#v) failed with %v; want success", reg, err)
+	}
+	if err := reg.Load(&pluginpb.CodeGeneratorRequest{ProtoFile: []*descriptorpb.FileDescriptorProto{file.FileDescriptorProto}}); err != nil {
+		t.Fatalf("Registry.Load() failed with %v; want success", err)
+	}
+	result, err := applyTemplate(param{File: crossLinkFixture(&file), reg: reg})
+	if err != nil {
+		t.Fatalf("applyTemplate(%#v) failed with %v; want success", file, err)
+	}
+
+	var got []string
+	for _, p := range result.getPathItemObject("/v1/projects/{project}/shelves/{shelf}/books/{book}").Get.Parameters {
+		got = append(got, p.In+" "+p.Name)
+	}
+	want := []string{"path shelf", "path book", "path project", "query filter"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parameters = %q, want %q", got, want)
+	}
+}
+
 func TestExpandedPathParametersStringType(t *testing.T) {
 	tests := []struct {
 		input string
