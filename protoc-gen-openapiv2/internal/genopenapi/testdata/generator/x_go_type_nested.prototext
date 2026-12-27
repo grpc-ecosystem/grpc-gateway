@@ -1,0 +1,72 @@
+file_to_generate: "test/service/v1/service.proto"
+proto_file: {
+  name: "test/service/v1/service.proto"
+  package: "test.service.v1"
+  message_type: {
+    name: "Order"
+    field: {
+      name: "item"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".test.service.v1.Order.Item"
+      json_name: "item"
+    }
+    field: {
+      name: "note"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".test.service.v1.Order.order_note"
+      json_name: "note"
+    }
+    nested_type: {
+      name: "Item"
+      field: {
+        name: "price"
+        number: 1
+        label: LABEL_OPTIONAL
+        type: TYPE_MESSAGE
+        type_name: ".test.service.v1.Order.Item.Price"
+        json_name: "price"
+      }
+      nested_type: {
+        name: "Price"
+        field: {
+          name: "value"
+          number: 1
+          label: LABEL_OPTIONAL
+          type: TYPE_STRING
+          json_name: "value"
+        }
+      }
+    }
+    nested_type: {
+      name: "order_note"
+      field: {
+        name: "value"
+        number: 1
+        label: LABEL_OPTIONAL
+        type: TYPE_STRING
+        json_name: "value"
+      }
+    }
+  }
+  service: {
+    name: "TestService"
+    method: {
+      name: "Test"
+      input_type: ".test.service.v1.Order"
+      output_type: ".test.service.v1.Order"
+      options: {
+        [google.api.http]: {
+          post: "/v1/test"
+          body: "*"
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "github.com/grpc-ecosystem/grpc-gateway/v2/test/service/v1;servicev1"
+  }
+}

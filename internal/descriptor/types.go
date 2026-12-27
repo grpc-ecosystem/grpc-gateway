@@ -2,6 +2,7 @@ package descriptor
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/casing"
@@ -152,13 +153,15 @@ func (e *Enum) GoType(currentPackage string) string {
 }
 
 func goTypeName(outers []string, name string) string {
-	components := make([]string, 0, len(outers)+1)
-	for _, outer := range outers {
-		components = append(components, casing.Camel(outer))
+	var sb strings.Builder
+	for i, part := range append(slices.Clone(outers), name) {
+		// Like protoc-gen-go, put no underscore before a lowercase name: Order.item is OrderItem.
+		if i > 0 && (part[0] < 'a' || part[0] > 'z') {
+			sb.WriteByte('_')
+		}
+		sb.WriteString(casing.Camel(part))
 	}
-
-	components = append(components, casing.Camel(name))
-	return strings.Join(components, "_")
+	return sb.String()
 }
 
 // Service wraps descriptorpb.ServiceDescriptorProto for richer features.

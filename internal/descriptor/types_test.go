@@ -437,6 +437,26 @@ func TestGoType(t *testing.T) {
 	if got, want := underscoreEnum.GoType("extPackage"), "example.StatusEnum"; got != want {
 		t.Errorf("underscoreEnum.GoType() with ext package = %q; want %q", got, want)
 	}
+
+	for _, tt := range []struct {
+		outers []string
+		name   string
+		want   string
+	}{
+		{outers: []string{"Message"}, name: "Nested", want: "Message_Nested"},
+		{outers: []string{"Message"}, name: "nested_type", want: "MessageNestedType"},
+		{outers: []string{"Message"}, name: "_nested", want: "Message_XNested"},
+		{outers: []string{"Message", "nested"}, name: "Inner", want: "MessageNested_Inner"},
+	} {
+		nestedMsg := &Message{
+			DescriptorProto: &descriptorpb.DescriptorProto{Name: proto.String(tt.name)},
+			File:            file,
+			Outers:          tt.outers,
+		}
+		if got := nestedMsg.GoType("example"); got != tt.want {
+			t.Errorf("nestedMsg.GoType() = %q; want %q", got, tt.want)
+		}
+	}
 }
 
 // TestParameterConvertFuncExprPresence checks the converters picked for enum

@@ -780,9 +780,7 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 		if schema.extensions == nil {
 			schema.extensions = []extension{}
 		}
-		goTypeName := msg.GetName()
-
-		goTypeName = casing.JSONCamelCase(goTypeName)
+		goTypeName := msg.GoType(msg.File.GoPkg.Path)
 		schema.extensions = append(schema.extensions, extension{
 			key: "x-go-type",
 			value: json.RawMessage(`{
