@@ -1312,6 +1312,80 @@ func TestJSONPbDiscardUnknownEnumItems(t *testing.T) {
 	}
 }
 
+func TestJSONPbUnmarshalOptionalEnumPointer(t *testing.T) {
+	m := runtime.JSONPb{}
+	discard := runtime.JSONPb{UnmarshalOptions: protojson.UnmarshalOptions{DiscardUnknown: true}}
+
+	// Unmarshaling null into an optional enum pointer leaves it nil, matching protojson.
+	var p *examplepb.NumericEnum
+	if err := m.Unmarshal([]byte(`null`), &p); err != nil {
+		t.Fatalf("Unmarshal(null, &p) error = %v; want nil", err)
+	}
+	if p != nil {
+		t.Errorf("Unmarshal(null, &p) = %v; want nil", *p)
+	}
+
+	// Unmarshaling null into a preset optional enum pointer clears it to nil.
+	one := examplepb.NumericEnum_ONE
+	p = &one
+	if err := m.NewDecoder(strings.NewReader(`null`)).Decode(&p); err != nil {
+		t.Fatalf("Decode(null, &p) error = %v; want nil", err)
+	}
+	if p != nil {
+		t.Errorf("Decode(null, &p) on preset pointer = %v; want nil", *p)
+	}
+
+	// DiscardUnknown on an unknown name leaves a nil pointer nil and a preset pointer unchanged.
+	p = nil
+	if err := discard.Unmarshal([]byte(`"UNKNOWN"`), &p); err != nil {
+		t.Fatalf("Unmarshal(UNKNOWN, &p) error = %v; want nil", err)
+	}
+	if p != nil {
+		t.Errorf("Unmarshal(UNKNOWN, &p) with DiscardUnknown = %v; want nil", *p)
+	}
+	p = &one
+	if err := discard.NewDecoder(strings.NewReader(`"UNKNOWN"`)).Decode(&p); err != nil {
+		t.Fatalf("Decode(UNKNOWN, &p) error = %v; want nil", err)
+	}
+	if p == nil || *p != examplepb.NumericEnum_ONE {
+		t.Errorf("Decode(UNKNOWN, &p) on preset pointer = %v; want ONE", p)
+	}
+
+	// An invalid enum leaves a nil pointer nil on error.
+	p = nil
+	if err := m.Unmarshal([]byte(`"UNKNOWN"`), &p); err == nil {
+		t.Error("Unmarshal(UNKNOWN, &p) succeeded; want error")
+	} else if p != nil {
+		t.Errorf("Unmarshal(UNKNOWN, &p) mutated nil pointer to %v on error", *p)
+	}
+
+	// Valid enum names and numbers still populate the pointer.
+	p = nil
+	if err := m.Unmarshal([]byte(`"ONE"`), &p); err != nil {
+		t.Fatalf("Unmarshal(ONE, &p) error = %v; want nil", err)
+	}
+	if p == nil || *p != examplepb.NumericEnum_ONE {
+		t.Errorf("Unmarshal(ONE, &p) = %v; want ONE", p)
+	}
+
+	// google.protobuf.NullValue is represented by JSON null, so null sets it,
+	// while a discarded unknown name still leaves a nil pointer nil.
+	var nv *structpb.NullValue
+	if err := m.Unmarshal([]byte(`null`), &nv); err != nil {
+		t.Fatalf("Unmarshal(null, &nv) error = %v; want nil", err)
+	}
+	if nv == nil || *nv != structpb.NullValue_NULL_VALUE {
+		t.Errorf("Unmarshal(null, &nv) = %v; want non-nil NULL_VALUE", nv)
+	}
+	nv = nil
+	if err := discard.Unmarshal([]byte(`"UNKNOWN"`), &nv); err != nil {
+		t.Fatalf("Unmarshal(UNKNOWN, &nv) error = %v; want nil", err)
+	}
+	if nv != nil {
+		t.Errorf("Unmarshal(UNKNOWN, &nv) with DiscardUnknown = %v; want nil", *nv)
+	}
+}
+
 func TestJSONPbUnmarshalRejectsTrailingData(t *testing.T) {
 	// Unmarshal is handed one whole message, so anything after the first JSON
 	// value is a malformed body. protojson and encoding/json both refuse it.

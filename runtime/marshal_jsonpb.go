@@ -345,8 +345,12 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 	if rv.Kind() != reflect.Ptr {
 		return fmt.Errorf("%T is not a pointer", v)
 	}
+	var firstNil reflect.Value
 	for rv.Kind() == reflect.Ptr {
 		if rv.IsNil() {
+			if !firstNil.IsValid() {
+				firstNil = rv
+			}
 			rv.Set(reflect.New(rv.Type().Elem()))
 		}
 		if rv.Type().ConvertibleTo(typeProtoMessage) {
@@ -444,44 +448,65 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 		return nil
 	}
 	if _, ok := rv.Interface().(protoEnum); ok {
-		var repr interface{}
-		if err := d.Decode(&repr); err != nil {
-			return err
+		err := decodeEnumField(d, unmarshaler, v, rv)
+		if err != nil && firstNil.IsValid() {
+			firstNil.SetZero()
 		}
-		switch v := repr.(type) {
-		case string:
-			// protojson writes enums by name, so accept the name here too.
-			if e, ok := rv.Interface().(protoreflect.Enum); ok {
-				if ev := e.Descriptor().Values().ByName(protoreflect.Name(v)); ev != nil {
-					rv.SetInt(int64(ev.Number()))
-					return nil
-				}
-				if unmarshaler.DiscardUnknown {
-					return errDiscardedEnum
-				}
-				return fmt.Errorf("invalid value %q for enum %s", v, e.Descriptor().FullName())
-			}
-			return fmt.Errorf("unmarshaling of symbolic enum %q not supported: %T", repr, rv.Interface())
-		case float64:
-			// Enum values are int32 on the wire. A fractional or out-of-range
-			// number would otherwise be silently truncated/wrapped into a bogus
-			// enum here, unlike protojson which rejects it, so reject it too.
-			if v != math.Trunc(v) || v < math.MinInt32 || v > math.MaxInt32 {
-				return fmt.Errorf("%v is not a valid value for enum %T", repr, rv.Interface())
-			}
-			rv.Set(reflect.ValueOf(int32(v)).Convert(rv.Type()))
-			return nil
-		case nil:
-			// protojson leaves a null enum field unset.
-			return nil
-		default:
-			return fmt.Errorf("cannot assign %#v into Go type %T", repr, rv.Interface())
-		}
+		return err
 	}
 	if w := scalarWrapper(rv.Kind()); w != nil {
 		return decodeScalarField(d, unmarshaler, w, v, rv)
 	}
 	return d.Decode(v)
+}
+
+func decodeEnumField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, v interface{}, rv reflect.Value) error {
+	var repr interface{}
+	if err := d.Decode(&repr); err != nil {
+		return err
+	}
+	switch reprVal := repr.(type) {
+	case string:
+		// protojson writes enums by name, so accept the name here too.
+		if e, ok := rv.Interface().(protoreflect.Enum); ok {
+			if ev := e.Descriptor().Values().ByName(protoreflect.Name(reprVal)); ev != nil {
+				rv.SetInt(int64(ev.Number()))
+				return nil
+			}
+			if unmarshaler.DiscardUnknown {
+				return errDiscardedEnum
+			}
+			return fmt.Errorf("invalid value %q for enum %s", reprVal, e.Descriptor().FullName())
+		}
+		return fmt.Errorf("unmarshaling of symbolic enum %q not supported: %T", repr, rv.Interface())
+	case float64:
+		// Enum values are int32 on the wire. A fractional or out-of-range
+		// number would otherwise be silently truncated/wrapped into a bogus
+		// enum here, unlike protojson which rejects it, so reject it too.
+		if reprVal != math.Trunc(reprVal) || reprVal < math.MinInt32 || reprVal > math.MaxInt32 {
+			return fmt.Errorf("%v is not a valid value for enum %T", repr, rv.Interface())
+		}
+		rv.Set(reflect.ValueOf(int32(reprVal)).Convert(rv.Type()))
+		return nil
+	case nil:
+		// google.protobuf.NullValue is represented by JSON null, so keep it set.
+		// For every other enum, protojson leaves a null field unset.
+		if isNullValueEnum(rv.Type()) {
+			rv.SetInt(0)
+			return nil
+		}
+		if ptr := reflect.ValueOf(v).Elem(); ptr.Kind() == reflect.Ptr {
+			ptr.SetZero()
+		}
+		return nil
+	default:
+		return fmt.Errorf("cannot assign %#v into Go type %T", repr, rv.Interface())
+	}
+}
+
+func isNullValueEnum(t reflect.Type) bool {
+	e, ok := reflect.Zero(t).Interface().(protoreflect.Enum)
+	return ok && e.Descriptor().FullName() == "google.protobuf.NullValue"
 }
 
 // scalarWrapper returns an empty wrapper message whose JSON form is the bare
