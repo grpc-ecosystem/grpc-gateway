@@ -3108,11 +3108,6 @@ func updateOpenAPIDataFromComments(reg *descriptor.Registry, swaggerObject inter
 		return nil
 	}
 
-	// Checks whether the "ignore_comments" flag is set to true
-	if reg.GetIgnoreComments() {
-		return nil
-	}
-
 	// Checks whether the "remove_internal_comments" flag is set to true
 	if reg.GetRemoveInternalComments() {
 		comment = removeInternalComments(comment)
@@ -3221,6 +3216,10 @@ func enumValueProtoComments(reg *descriptor.Registry, enum *descriptor.Enum) str
 }
 
 func protoComments(reg *descriptor.Registry, file *descriptor.File, outers []string, typeName string, typeIndex int32, fieldPaths ...int32) string {
+	if reg.GetIgnoreComments() {
+		return ""
+	}
+
 	if file.SourceCodeInfo == nil {
 		fmt.Fprintln(os.Stderr, file.GetName(), "descriptor.File should not contain nil SourceCodeInfo")
 		return ""
