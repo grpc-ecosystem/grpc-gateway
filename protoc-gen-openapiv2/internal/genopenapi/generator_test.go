@@ -4001,3 +4001,192 @@ func TestGenerateBodyDefinitionPerBinding(t *testing.T) {
 		})
 	}
 }
+
+// TestGenerateRequiredJSONNamesOmitPathParams checks that a message-level
+// required list spelled with JSON names leaves out a path parameter and the
+// oneof siblings of a path parameter from the request body definition. Required
+// entries that name a rendered field stay.
+func TestGenerateRequiredJSONNamesOmitPathParams(t *testing.T) {
+	t.Parallel()
+
+	const in = `
+	file_to_generate: "things.proto"
+	proto_file: {
+		name: "things.proto"
+		package: "example"
+		message_type: { name: "Thing" }
+		%s
+		service: {
+			name: "Things"
+			method: {
+				name: "UpdateThing"
+				input_type: ".example.UpdateThingRequest"
+				output_type: ".example.Thing"
+				options: { [google.api.http]: { %s } }
+			}
+		}
+		options: { go_package: "github.com/example/x" }
+		source_code_info: {}
+		syntax: "proto3"
+	}`
+
+	oneofRequest := func(required string) string {
+		return fmt.Sprintf(`
+		message_type: {
+			name: "UpdateThingRequest"
+			field: { name: "a" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "a" oneof_index: 0 }
+			field: { name: "b_value" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "bValue" oneof_index: 0 }
+			field: { name: "note" number: 3 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "note" }
+			oneof_decl: { name: "selector" }
+			options: { [grpc.gateway.protoc_gen_openapiv2.options.openapiv2_schema]: { json_schema: { required: [%q] } } }
+		}`, required)
+	}
+	pathRequest := func(required string) string {
+		return fmt.Sprintf(`
+		message_type: {
+			name: "UpdateThingRequest"
+			field: { name: "a_value" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "aValue" }
+			field: { name: "b_value" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "bValue" }
+			field: { name: "note" number: 3 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "note" }
+			options: { [grpc.gateway.protoc_gen_openapiv2.options.openapiv2_schema]: { json_schema: { required: [%q] } } }
+		}`, required)
+	}
+	const collisionRequest = `
+		message_type: {
+			name: "UpdateThingRequest"
+			field: { name: "a" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "a" oneof_index: 0 }
+			field: { name: "b_value" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "note" oneof_index: 0 }
+			field: { name: "note" number: 3 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "noteText" }
+			oneof_decl: { name: "selector" }
+			options: { [grpc.gateway.protoc_gen_openapiv2.options.openapiv2_schema]: { json_schema: { required: ["note"] } } }
+		}`
+	const emptyObjectRequest = `
+		message_type: {
+			name: "EntityId"
+			field: { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "value" }
+		}
+		message_type: {
+			name: "UpdateThingRequest"
+			field: { name: "entity_id" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.EntityId" json_name: "entityId" }
+			field: { name: "note" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "note" }
+			options: { [grpc.gateway.protoc_gen_openapiv2.options.openapiv2_schema]: { json_schema: { required: ["entityId"] } } }
+		}`
+
+	type body struct {
+		Definition           string
+		Properties, Required []string
+	}
+	for _, tc := range []struct {
+		name     string
+		messages string
+		binding  string
+		want     body
+	}{
+		{
+			name:     "oneof sibling required by JSON name",
+			messages: oneofRequest("bValue"),
+			binding:  `post: "/v1/things/{a}" body: "*"`,
+			want:     body{"ThingsUpdateThingBody", []string{"note"}, nil},
+		},
+		{
+			name:     "oneof sibling required by proto name",
+			messages: oneofRequest("b_value"),
+			binding:  `post: "/v1/things/{a}" body: "*"`,
+			want:     body{"ThingsUpdateThingBody", []string{"note"}, nil},
+		},
+		{
+			name:     "path parameter field required by JSON name",
+			messages: pathRequest("aValue"),
+			binding:  `post: "/v1/things/{a_value}" body: "*"`,
+			want:     body{"ThingsUpdateThingBody", []string{"bValue", "note"}, nil},
+		},
+		{
+			name:     "path parameter field required by proto name",
+			messages: pathRequest("a_value"),
+			binding:  `post: "/v1/things/{a_value}" body: "*"`,
+			want:     body{"ThingsUpdateThingBody", []string{"bValue", "note"}, nil},
+		},
+		{
+			name:     "rendered field required by JSON name",
+			messages: pathRequest("bValue"),
+			binding:  `post: "/v1/things/{a_value}" body: "*"`,
+			want:     body{"ThingsUpdateThingBody", []string{"bValue", "note"}, []string{"bValue"}},
+		},
+		{
+			name:     "rendered field proto name equals oneof sibling JSON name",
+			messages: collisionRequest,
+			binding:  `post: "/v1/things/{a}" body: "*"`,
+			want:     body{"ThingsUpdateThingBody", []string{"noteText"}, []string{"noteText"}},
+		},
+		{
+			name:     "omitted empty object required by JSON name",
+			messages: emptyObjectRequest,
+			binding:  `post: "/v1/things/{entity_id.value}" body: "*"`,
+			want:     body{"ThingsUpdateThingBody", []string{"note"}, nil},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req pluginpb.CodeGeneratorRequest
+			if err := prototext.Unmarshal(fmt.Appendf(nil, in, tc.messages, tc.binding), &req); err != nil {
+				t.Fatalf("failed to unmarshal input: %s", err)
+			}
+			reg := descriptor.NewRegistry()
+			reg.SetUseJSONNamesForFields(true)
+			if err := reg.Load(&req); err != nil {
+				t.Fatalf("failed to load request: %s", err)
+			}
+			var targets []*descriptor.File
+			for _, target := range req.FileToGenerate {
+				f, err := reg.LookupFile(target)
+				if err != nil {
+					t.Fatalf("failed to lookup file: %s", err)
+				}
+				targets = append(targets, f)
+			}
+			resp, err := genopenapi.New(reg, genopenapi.FormatJSON).Generate(targets)
+			if err != nil {
+				t.Fatalf("failed to generate targets: %s", err)
+			}
+
+			var doc struct {
+				Paths map[string]map[string]struct {
+					Parameters []struct {
+						In     string
+						Schema struct {
+							Ref string `json:"$ref"`
+						}
+					}
+				}
+				Definitions map[string]struct {
+					Properties map[string]any
+					Required   []string
+				}
+			}
+			if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+				t.Fatalf("failed to parse output: %s", err)
+			}
+
+			var got *body
+			for path, item := range doc.Paths {
+				for _, p := range item["post"].Parameters {
+					if p.In != "body" {
+						continue
+					}
+					name := strings.TrimPrefix(p.Schema.Ref, "#/definitions/")
+					def, ok := doc.Definitions[name]
+					if !ok {
+						t.Fatalf("%s: %q does not resolve", path, p.Schema.Ref)
+					}
+					slices.Sort(def.Required)
+					got = &body{name, slices.Sorted(maps.Keys(def.Properties)), def.Required}
+				}
+			}
+			if got == nil {
+				t.Fatal("no body parameter generated")
+			}
+			if diff := cmp.Diff(&tc.want, got); diff != "" {
+				t.Errorf("body definition mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

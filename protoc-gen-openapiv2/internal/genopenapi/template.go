@@ -845,7 +845,8 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 		}
 	}
 
-	schema.Required = filterOutExcludedFields(schema.Required, pathParams)
+	renderedNames := renderedFieldNames(msg, reg, pathParams)
+	schema.Required = filterOutExcludedFields(schema.Required, pathParams, renderedNames)
 
 	for _, f := range msg.Fields {
 		if !isVisible(getFieldVisibilityOption(f), reg) {
@@ -858,9 +859,7 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 		// Skip the other members of a oneof group of which a path parameter
 		// sets one.
 		if isPathSameOneOf(pathParams, f) {
-			if idx := find(schema.Required, f.GetName()); idx != -1 {
-				schema.Required = append(schema.Required[:idx], schema.Required[idx+1:]...)
-			}
+			schema.Required = removeRequiredField(schema.Required, f, renderedNames)
 			continue
 		}
 		subPathParams := subPathParams(f.GetName(), pathParams)
@@ -939,9 +938,7 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 		// renders as an empty object that carries no information. Omit it from
 		// the body schema rather than emitting `{"type":"object"}`. See #2624.
 		if len(subPathParams) > 0 && isEmptyObjectSchema(fieldSchema) {
-			if idx := find(schema.Required, reg.FieldName(f)); idx != -1 {
-				schema.Required = append(schema.Required[:idx], schema.Required[idx+1:]...)
-			}
+			schema.Required = removeRequiredField(schema.Required, f, renderedNames)
 			continue
 		}
 
@@ -1104,6 +1101,59 @@ func isVisible(r *visibility.VisibilityRule, reg *descriptor.Registry) bool {
 	return false
 }
 
+// requiredFieldNames returns the names a required entry can use for f: its
+// proto field name and its json_name.
+func requiredFieldNames(f *descriptor.Field) []string {
+	names := []string{f.GetName()}
+	if jsonName := f.GetJsonName(); jsonName != "" && jsonName != f.GetName() {
+		names = append(names, jsonName)
+	}
+	return names
+}
+
+// renderedFieldNames returns the fields of msg that renderMessageAsDefinition
+// renders, keyed by the names a required entry can use for them. A required
+// entry claimed by a rendered field is kept even when it also matches the name
+// of a path parameter or a oneof sibling that is left out.
+func renderedFieldNames(msg *descriptor.Message, reg *descriptor.Registry, pathParams []descriptor.Parameter) map[string][]*descriptor.Field {
+	names := make(map[string][]*descriptor.Field)
+	for _, f := range msg.Fields {
+		if !isVisible(getFieldVisibilityOption(f), reg) ||
+			shouldExcludeField(f.GetName(), pathParams) ||
+			isPathSameOneOf(pathParams, f) {
+			continue
+		}
+		fieldNames := []string{f.GetName()}
+		if name := reg.FieldName(f); name != "" && name != f.GetName() {
+			fieldNames = append(fieldNames, name)
+		}
+		for _, name := range fieldNames {
+			names[name] = append(names[name], f)
+		}
+	}
+	return names
+}
+
+// claimedByRenderedField reports whether a rendered field other than f names
+// the required entry name.
+func claimedByRenderedField(renderedNames map[string][]*descriptor.Field, name string, f *descriptor.Field) bool {
+	for _, other := range renderedNames[name] {
+		if other != f {
+			return true
+		}
+	}
+	return false
+}
+
+// removeRequiredField removes the entries of required that name f, either by
+// proto name or by json_name, unless another rendered field claims the name.
+func removeRequiredField(required []string, f *descriptor.Field, renderedNames map[string][]*descriptor.Field) []string {
+	names := requiredFieldNames(f)
+	return slices.DeleteFunc(required, func(name string) bool {
+		return slices.Contains(names, name) && !claimedByRenderedField(renderedNames, name, f)
+	})
+}
+
 func shouldExcludeField(name string, excluded []descriptor.Parameter) bool {
 	for _, p := range excluded {
 		if len(p.FieldPath) == 1 && name == p.FieldPath[0].Name {
@@ -1113,10 +1163,39 @@ func shouldExcludeField(name string, excluded []descriptor.Parameter) bool {
 	return false
 }
 
-func filterOutExcludedFields(fields []string, excluded []descriptor.Parameter) []string {
+// pathParamNames returns the names a required entry can use for the field a
+// path parameter binds to: its proto field name and its json_name.
+func pathParamNames(p descriptor.Parameter) []string {
+	names := []string{p.FieldPath[0].Name}
+	field := p.FieldPath[0].Target
+	if field == nil {
+		field = p.Target
+	}
+	if field != nil {
+		for _, name := range requiredFieldNames(field) {
+			if name != "" && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+func filterOutExcludedFields(fields []string, excluded []descriptor.Parameter, renderedNames map[string][]*descriptor.Field) []string {
 	var filtered []string
 	for _, f := range fields {
-		if !shouldExcludeField(f, excluded) {
+		if len(renderedNames[f]) > 0 {
+			filtered = append(filtered, f)
+			continue
+		}
+		excludedField := false
+		for _, p := range excluded {
+			if len(p.FieldPath) == 1 && slices.Contains(pathParamNames(p), f) {
+				excludedField = true
+				break
+			}
+		}
+		if !excludedField {
 			filtered = append(filtered, f)
 		}
 	}
