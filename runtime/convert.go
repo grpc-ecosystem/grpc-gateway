@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -13,16 +14,29 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-// String just returns the given string.
-// It is just for compatibility to other types.
+// String returns val if it is valid UTF-8. proto3 string fields and protojson
+// both require that, so a path or query parameter has to reject the same
+// bytes a request body would.
 func String(val string) (string, error) {
+	if !utf8.ValidString(val) {
+		return "", fmt.Errorf("invalid UTF-8 in string %q", val)
+	}
 	return val, nil
 }
 
 // StringSlice converts 'val' where individual strings are separated by
 // 'sep' into a string slice.
 func StringSlice(val, sep string) ([]string, error) {
-	return strings.Split(val, sep), nil
+	s := strings.Split(val, sep)
+	values := make([]string, len(s))
+	for i, v := range s {
+		value, err := String(v)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
+	}
+	return values, nil
 }
 
 // Bool converts the given string representation of a boolean value into bool.
@@ -485,7 +499,11 @@ func EnumSlice(val, sep string, enumValMap map[string]int32) ([]int32, error) {
 
 // StringValue well-known type support as wrapper around string type
 func StringValue(val string) (*wrapperspb.StringValue, error) {
-	return wrapperspb.String(val), nil
+	s, err := String(val)
+	if err != nil {
+		return nil, err
+	}
+	return wrapperspb.String(s), nil
 }
 
 // FloatValue well-known type support as wrapper around float32 type

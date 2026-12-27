@@ -1353,6 +1353,59 @@ func TestPopulateQueryParametersWithInvalidNestedParameters(t *testing.T) {
 	}
 }
 
+func TestPopulateQueryParametersRejectsInvalidUTF8(t *testing.T) {
+	// protojson refuses invalid UTF-8 in a string field of a request body.
+	// The same value in a query parameter used to be stored as-is, so a
+	// client could put bytes in a proto3 string that the body parser rejects.
+	invalid := "adm\xffin"
+	for _, spec := range []struct {
+		name   string
+		msg    proto.Message
+		values url.Values
+	}{
+		{
+			name:   "string field",
+			msg:    &examplepb.Proto3Message{},
+			values: url.Values{"string_value": {invalid}},
+		},
+		{
+			name:   "repeated string field",
+			msg:    &examplepb.Proto3Message{},
+			values: url.Values{"repeated_value": {"ok", invalid}},
+		},
+		{
+			name:   "string map key",
+			msg:    &examplepb.Proto3Message{},
+			values: url.Values{"map_value[" + invalid + "]": {"v"}},
+		},
+		{
+			name:   "string map value",
+			msg:    &examplepb.Proto3Message{},
+			values: url.Values{"map_value[k]": {invalid}},
+		},
+		{
+			name:   "StringValue wrapper",
+			msg:    &examplepb.Proto3Message{},
+			values: url.Values{"wrapper_string_value": {invalid}},
+		},
+	} {
+		t.Run(spec.name, func(t *testing.T) {
+			err := runtime.PopulateQueryParameters(spec.msg, spec.values, utilities.NewDoubleArray(nil))
+			if err == nil {
+				t.Errorf("PopulateQueryParameters(%v) succeeded; want an error", spec.values)
+			}
+		})
+	}
+
+	msg := &examplepb.Proto3Message{}
+	if err := runtime.PopulateQueryParameters(msg, url.Values{"string_value": {"admin"}}, utilities.NewDoubleArray(nil)); err != nil {
+		t.Fatalf("PopulateQueryParameters(valid string) failed: %v", err)
+	}
+	if got, want := msg.GetStringValue(), "admin"; got != want {
+		t.Errorf("string_value = %q, want %q", got, want)
+	}
+}
+
 func TestPopulateQueryParametersWithDuplicateFieldNames(t *testing.T) {
 	// A field is addressable by both its proto name and its JSON name, so a
 	// request that spells one field both ways sets it twice. protojson refuses

@@ -166,6 +166,31 @@ func TestConvertStringSlice(t *testing.T) {
 	}
 }
 
+func TestConvertStringRejectsInvalidUTF8(t *testing.T) {
+	// protojson rejects invalid UTF-8 in a request body. Path parameters go
+	// through these converters, so they have to reject the same bytes.
+	invalid := "adm\xffin"
+	if _, err := runtime.String(invalid); err == nil {
+		t.Errorf("String(%q) succeeded; want an error", invalid)
+	}
+	if _, err := runtime.StringP(invalid); err == nil {
+		t.Errorf("StringP(%q) succeeded; want an error", invalid)
+	}
+	if _, err := runtime.StringSlice("ok,"+invalid, ","); err == nil {
+		t.Errorf("StringSlice(%q) succeeded; want an error", "ok,"+invalid)
+	}
+	if _, err := runtime.StringValue(invalid); err == nil {
+		t.Errorf("StringValue(%q) succeeded; want an error", invalid)
+	}
+
+	if got, err := runtime.String("admin"); err != nil || got != "admin" {
+		t.Errorf("String(%q) = %q, %v; want %q, nil", "admin", got, err, "admin")
+	}
+	if got, err := runtime.String("a\x00b"); err != nil || got != "a\x00b" {
+		t.Errorf("String(%q) = %q, %v; want the NUL preserved", "a\x00b", got, err)
+	}
+}
+
 func TestConvertBoolSlice(t *testing.T) {
 	specs := []struct {
 		name    string

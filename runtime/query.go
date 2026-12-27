@@ -487,7 +487,11 @@ func parseField(fieldDescriptor protoreflect.FieldDescriptor, value string) (pro
 		}
 		return protoreflect.ValueOfFloat64(v), nil
 	case protoreflect.StringKind:
-		return protoreflect.ValueOfString(value), nil
+		s, err := String(value)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		return protoreflect.ValueOfString(s), nil
 	case protoreflect.BytesKind:
 		v, err := Bytes(value)
 		if err != nil {
@@ -632,7 +636,11 @@ func parseMessage(msgDescriptor protoreflect.MessageDescriptor, value string) (p
 		}
 		msg = wrapperspb.Bool(v)
 	case "google.protobuf.StringValue":
-		msg = wrapperspb.String(value)
+		s, err := String(value)
+		if err != nil {
+			return protoreflect.Value{}, err
+		}
+		msg = wrapperspb.String(s)
 	case "google.protobuf.BytesValue":
 		v, err := Bytes(value)
 		if err != nil {
