@@ -1495,43 +1495,6 @@ func TestPopulateQueryParametersWithDeeplyNestedField(t *testing.T) {
 	}
 }
 
-func TestPopulateRepeatedFieldFromPath(t *testing.T) {
-	for _, spec := range []struct {
-		name   string
-		msg    *examplepb.Proto3Message
-		values []string
-		want   *examplepb.Proto3Message
-	}{
-		{
-			name:   "unset parent",
-			msg:    &examplepb.Proto3Message{},
-			values: []string{"a", "b"},
-			want:   &examplepb.Proto3Message{Nested: &examplepb.Proto3Message{RepeatedValue: []string{"a", "b"}}},
-		},
-		{
-			name: "replaces existing values",
-			msg: &examplepb.Proto3Message{
-				StringValue: "kept",
-				Nested:      &examplepb.Proto3Message{StringValue: "kept", RepeatedValue: []string{"x", "y"}},
-			},
-			values: []string{"a"},
-			want: &examplepb.Proto3Message{
-				StringValue: "kept",
-				Nested:      &examplepb.Proto3Message{StringValue: "kept", RepeatedValue: []string{"a"}},
-			},
-		},
-	} {
-		t.Run(spec.name, func(t *testing.T) {
-			if err := runtime.PopulateRepeatedFieldFromPath(spec.msg, "nested.repeated_value", spec.values); err != nil {
-				t.Fatalf("runtime.PopulateRepeatedFieldFromPath(msg, %q, %v) failed with %v; want success", "nested.repeated_value", spec.values, err)
-			}
-			if diff := cmp.Diff(spec.want, spec.msg, protocmp.Transform()); diff != "" {
-				t.Errorf("runtime.PopulateRepeatedFieldFromPath(msg, %q, %v): %s", "nested.repeated_value", spec.values, diff)
-			}
-		})
-	}
-}
-
 func TestPopulateFieldFromPathWithDeeplyNestedField(t *testing.T) {
 	msg := &examplepb.Proto3Message{}
 	path := strings.Repeat("nested.", 10001) + "string_value"

@@ -146,36 +146,6 @@ func PopulateFieldFromPath(msg proto.Message, fieldPathString string, value stri
 	return populateFieldValueFromPath(msg.ProtoReflect(), fieldPath, []string{value}, false)
 }
 
-// PopulateRepeatedFieldFromPath sets a repeated field in a nested Protobuf structure.
-// It replaces the values the field already has.
-func PopulateRepeatedFieldFromPath(msg proto.Message, fieldPathString string, values []string) error {
-	fieldPath := strings.Split(fieldPathString, ".")
-	clearFieldFromPath(msg.ProtoReflect(), fieldPath)
-	return populateFieldValueFromPath(msg.ProtoReflect(), fieldPath, values, false)
-}
-
-// clearFieldFromPath clears the field at fieldPath without creating its parent messages.
-func clearFieldFromPath(msgValue protoreflect.Message, fieldPath []string) {
-	for i, fieldName := range fieldPath {
-		fields := msgValue.Descriptor().Fields()
-		fieldDescriptor := fields.ByName(protoreflect.Name(fieldName))
-		if fieldDescriptor == nil {
-			fieldDescriptor = fields.ByJSONName(fieldName)
-		}
-		if fieldDescriptor == nil || !msgValue.Has(fieldDescriptor) {
-			return
-		}
-		if i == len(fieldPath)-1 {
-			msgValue.Clear(fieldDescriptor)
-			return
-		}
-		if fieldDescriptor.Message() == nil || fieldDescriptor.Cardinality() == protoreflect.Repeated {
-			return
-		}
-		msgValue = msgValue.Mutable(fieldDescriptor).Message()
-	}
-}
-
 // normalizeFieldPath replaces the elements of fieldPath with the proto names of
 // the fields they select. Elements after the first one that cannot be followed
 // are kept as they are.
