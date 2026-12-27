@@ -256,7 +256,7 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 
 // Unmarshal unmarshals JSON "data" into "v"
 func (j *JSONPb) Unmarshal(data []byte, v interface{}) error {
-	return unmarshalJSONPb(data, j.UnmarshalOptions, v)
+	return ignoreDiscardedEnum(unmarshalJSONPb(data, j.UnmarshalOptions, v))
 }
 
 // NewDecoder returns a Decoder which reads JSON stream from "r".
@@ -278,7 +278,7 @@ type DecoderWrapper struct {
 // Decode wraps the embedded decoder's Decode method to support
 // protos using a jsonpb.Unmarshaler.
 func (d DecoderWrapper) Decode(v interface{}) error {
-	return decodeJSONPb(d.Decoder, d.UnmarshalOptions, v)
+	return ignoreDiscardedEnum(decodeJSONPb(d.Decoder, d.UnmarshalOptions, v))
 }
 
 // NewEncoder returns an Encoder which writes JSON stream into "w".
@@ -296,7 +296,8 @@ func (j *JSONPb) NewEncoder(w io.Writer) Encoder {
 
 func unmarshalJSONPb(data []byte, unmarshaler protojson.UnmarshalOptions, v interface{}) error {
 	d := json.NewDecoder(bytes.NewReader(data))
-	if err := decodeJSONPb(d, unmarshaler, v); err != nil {
+	err := decodeJSONPb(d, unmarshaler, v)
+	if err != nil && err != errDiscardedEnum {
 		return err
 	}
 	// Unmarshal is handed one whole message, so bytes after the first JSON
@@ -310,7 +311,7 @@ func unmarshalJSONPb(data []byte, unmarshaler protojson.UnmarshalOptions, v inte
 		}
 		return fmt.Errorf("unexpected data after the JSON value: %v", tok)
 	}
-	return nil
+	return err
 }
 
 func decodeJSONPb(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, v interface{}) error {
@@ -326,6 +327,17 @@ func decodeJSONPb(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, v int
 	}
 
 	return unmarshaler.Unmarshal([]byte(b), p)
+}
+
+// An unknown enum name with DiscardUnknown leaves a standalone field
+// unchanged. Collections need to skip the entry rather than insert a zero.
+var errDiscardedEnum = errors.New("discarded unknown enum name")
+
+func ignoreDiscardedEnum(err error) error {
+	if err == errDiscardedEnum {
+		return nil
+	}
+	return err
 }
 
 func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, v interface{}) error {
@@ -390,7 +402,11 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 				null := json.RawMessage("null")
 				v = &null
 			}
-			if err := unmarshalJSONPb([]byte(*v), unmarshaler, bv.Interface()); err != nil {
+			err := unmarshalJSONPb(*v, unmarshaler, bv.Interface())
+			if err == errDiscardedEnum {
+				continue
+			}
+			if err != nil {
 				return err
 			}
 			rv.SetMapIndex(bk, bv.Elem())
@@ -416,7 +432,11 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 				}
 			}
 			bv := reflect.New(rv.Type().Elem())
-			if err := unmarshalJSONPb([]byte(item), unmarshaler, bv.Interface()); err != nil {
+			err := unmarshalJSONPb(item, unmarshaler, bv.Interface())
+			if err == errDiscardedEnum {
+				continue
+			}
+			if err != nil {
 				return err
 			}
 			rv.Set(reflect.Append(rv, bv.Elem()))
@@ -437,7 +457,7 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 					return nil
 				}
 				if unmarshaler.DiscardUnknown {
-					return nil
+					return errDiscardedEnum
 				}
 				return fmt.Errorf("invalid value %q for enum %s", v, e.Descriptor().FullName())
 			}
