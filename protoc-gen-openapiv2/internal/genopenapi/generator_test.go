@@ -1989,6 +1989,11 @@ func TestGenerateXGoType(t *testing.T) {
 			inputProtoText: "testdata/generator/x_go_type.prototext",
 			wantYAML:       "testdata/generator/x_go_type.swagger.yaml",
 		},
+		{
+			name:           "x-go-type extension with openapiv2_schema options",
+			inputProtoText: "testdata/generator/x_go_type_schema_options.prototext",
+			wantYAML:       "testdata/generator/x_go_type_schema_options.swagger.yaml",
+		},
 	}
 
 	for _, tt := range tests {
