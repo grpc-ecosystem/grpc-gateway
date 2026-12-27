@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/textproto"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/httprule"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/utilities"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/grpclog"
@@ -60,8 +62,10 @@ type Middleware func(HandlerFunc) HandlerFunc
 // ServeMux is a request multiplexer for grpc-gateway.
 // It matches http requests to patterns and invokes the corresponding handler.
 type ServeMux struct {
-	// handlers maps HTTP method to a list of handlers.
-	handlers                  map[string][]handler
+	// handlers maps HTTP method to a list of handlers, in the order they are tried.
+	handlers map[string][]*handler
+	// routes maps HTTP method to a tree of the same handlers, if there are many.
+	routes                    map[string]*routeNode
 	middlewares               []Middleware
 	forwardResponseOptions    []func(context.Context, http.ResponseWriter, proto.Message) error
 	forwardResponseRewriter   ForwardResponseRewriter
@@ -422,7 +426,8 @@ func WithHealthzEndpoint(healthCheckClient grpc_health_v1.HealthClient) ServeMux
 // NewServeMux returns a new ServeMux whose internal mapping is empty.
 func NewServeMux(opts ...ServeMuxOption) *ServeMux {
 	serveMux := &ServeMux{
-		handlers:                make(map[string][]handler),
+		handlers:                make(map[string][]*handler),
+		routes:                  make(map[string]*routeNode),
 		forwardResponseOptions:  make([]func(context.Context, http.ResponseWriter, proto.Message) error, 0),
 		forwardResponseRewriter: func(ctx context.Context, response proto.Message) (any, error) { return response, nil },
 		marshalers:              makeMarshalerMIMERegistry(),
@@ -467,21 +472,18 @@ func (s *ServeMux) Handle(meth string, pat Pattern, h HandlerFunc) {
 	if len(s.middlewares) > 0 {
 		h = chainMiddlewares(s.middlewares)(h)
 	}
-	// A pattern with a verb claims the ":verb" suffix of the last path component,
-	// but a verbless pattern whose variable covers the last component matches that
-	// suffix as part of the variable too. Keep verb patterns ahead of the verbless
-	// ones so which handler answers a request does not depend on registration
-	// order, while each group keeps its most recently registered pattern first.
-	at := 0
-	if pat.Verb() == "" {
-		for _, existing := range s.handlers[meth] {
-			if existing.pat.Verb() == "" {
-				break
-			}
-			at++
+	hdl := &handler{pat: pat, h: h, raw: raw, seq: len(s.handlers[meth])}
+	s.handlers[meth] = insertHandler(s.handlers[meth], hdl)
+
+	if root := s.routes[meth]; root != nil {
+		root.add(hdl)
+	} else if len(s.handlers[meth]) > maxCandidates {
+		root = &routeNode{}
+		for _, h := range s.handlers[meth] {
+			root.add(h)
 		}
+		s.routes[meth] = root
 	}
-	s.handlers[meth] = append(s.handlers[meth][:at], append([]handler{{pat: pat, h: h, raw: raw}}, s.handlers[meth][at:]...)...)
 }
 
 // HandlePath allows users to configure custom path handlers.
@@ -550,7 +552,8 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	lastPathComponent := pathComponents[len(pathComponents)-1]
 
-	for _, h := range s.handlers[r.Method] {
+	var buf [maxCandidates]*handler
+	for _, h := range s.candidates(buf[:0], r.Method, path, pathComponents, unescapingMode) {
 		// If the pattern has a verb, explicitly look for a suffix in the last
 		// component that matches a colon plus the verb. This allows us to
 		// handle some cases that otherwise can't be correctly handled by the
@@ -577,7 +580,7 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Only copy the components when the verb has to be split off the last
 		// one. MatchAndEscape never mutates its input, so sharing the slice
 		// across handlers is safe, and copying it per handler otherwise costs
-		// len(pathComponents) allocations for every registered pattern.
+		// len(pathComponents) allocations for every candidate pattern.
 		comps := pathComponents
 		if idx > 0 {
 			comps = make([]string, len(pathComponents))
@@ -587,11 +590,11 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		pathParams, err := h.pat.matchAndEscape(comps, verb, unescapingMode, s.strictDeepWildcard)
 		if err != nil {
-			// ErrNotMatch is returned once for every registered pattern the request does not
+			// ErrNotMatch is returned once for every candidate pattern the request does not
 			// match, so it is by far the most common error reaching this branch. Checking it
 			// first keeps errors.As off that path: its target parameter is an any, so &mse is
-			// boxed onto the heap on every call -- one allocation per route a request did not
-			// match, which grows with the number of registered routes.
+			// boxed onto the heap on every call -- one allocation per candidate a request did
+			// not match.
 			if errors.Is(err, ErrNotMatch) {
 				continue
 			}
@@ -633,7 +636,7 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if m == r.Method {
 			continue
 		}
-		for _, h := range s.handlers[m] {
+		for _, h := range s.candidates(buf[:0], m, path, pathComponents, unescapingMode) {
 			var verb string
 			patVerb := h.pat.Verb()
 
@@ -709,9 +712,122 @@ type handler struct {
 	h   HandlerFunc
 	// raw is h before middlewares were applied.
 	raw HandlerFunc
+	// seq is the number of handlers registered earlier for the same method.
+	seq int
 }
 
-func (s *ServeMux) handleHandler(h handler, w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+// compareHandlers orders handlers the way they are tried.
+//
+// A pattern with a verb claims the ":verb" suffix of the last path component,
+// but a verbless pattern whose variable covers the last component matches that
+// suffix as part of the variable too. Keep verb patterns ahead of the verbless
+// ones so which handler answers a request does not depend on registration
+// order, while each group keeps its most recently registered pattern first.
+func compareHandlers(a, b *handler) int {
+	if aVerb := a.pat.verb != ""; aVerb != (b.pat.verb != "") {
+		if aVerb {
+			return -1
+		}
+		return 1
+	}
+	return b.seq - a.seq
+}
+
+func insertHandler(handlers []*handler, h *handler) []*handler {
+	at, _ := slices.BinarySearchFunc(handlers, h, compareHandlers)
+	return slices.Insert(handlers, at, h)
+}
+
+// maxCandidates is the number of handlers up to which trying one after another
+// is about as fast as looking for the ones that can match.
+const maxCandidates = 16
+
+// routeNode is a node of a tree of path segments. It holds the handlers whose
+// pattern ends at the node or continues with a deep wildcard ("**").
+type routeNode struct {
+	handlers []*handler
+	deep     []*handler            // those of handlers that continue with "**"
+	literals map[string]*routeNode // by routeKey
+	wildcard *routeNode
+}
+
+// routeKey cuts a segment at its first colon, because whether the last component
+// of a path ends in a verb depends on the pattern it is matched with.
+func routeKey(segment string) string {
+	key, _, _ := strings.Cut(segment, ":")
+	return key
+}
+
+func (n *routeNode) add(h *handler) {
+	for _, op := range h.pat.ops {
+		if op.code == utilities.OpPushM {
+			n.deep = insertHandler(n.deep, h)
+			break
+		}
+		switch op.code {
+		case utilities.OpLitPush:
+			key := routeKey(h.pat.pool[op.operand])
+			if n.literals == nil {
+				n.literals = make(map[string]*routeNode)
+			}
+			if n.literals[key] == nil {
+				n.literals[key] = &routeNode{}
+			}
+			n = n.literals[key]
+		case utilities.OpPush:
+			if n.wildcard == nil {
+				n.wildcard = &routeNode{}
+			}
+			n = n.wildcard
+		}
+	}
+	n.handlers = insertHandler(n.handlers, h)
+}
+
+// collect appends the handlers that components lead to. It returns nil if they
+// do not fit into dst.
+func (n *routeNode) collect(dst []*handler, components []string) []*handler {
+	if n == nil || dst == nil {
+		return dst
+	}
+	found := n.deep
+	if len(components) == 0 {
+		found = n.handlers
+	}
+	if len(found) > cap(dst)-len(dst) {
+		return nil
+	}
+	dst = append(dst, found...)
+	if len(components) == 0 {
+		return dst
+	}
+	dst = n.literals[routeKey(components[0])].collect(dst, components[1:])
+	return n.wildcard.collect(dst, components[1:])
+}
+
+// candidates returns the handlers for meth to try, in order. It puts the ones
+// that can match into dst, or returns all of them if that does not pay off.
+func (s *ServeMux) candidates(dst []*handler, meth, path string, components []string, mode UnescapingMode) []*handler {
+	root := s.routes[meth]
+	if root == nil {
+		return s.handlers[meth]
+	}
+	if mode != UnescapingModeLegacy {
+		// The first pattern to reach a malformed escape reports it, even if the
+		// rest of that pattern does not match the path, so all have to be tried.
+		if _, err := countEscapes(path); err != nil {
+			return s.handlers[meth]
+		}
+	}
+	dst = root.collect(dst, components)
+	if dst == nil {
+		return s.handlers[meth]
+	}
+	slices.SortFunc(dst, compareHandlers)
+	return dst
+}
+
+func (s *ServeMux) handleHandler(h *handler, w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
 	h.h(w, r.WithContext(withHTTPPattern(r.Context(), h.pat)), pathParams)
 }
 

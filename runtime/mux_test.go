@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1550,13 +1552,14 @@ func TestServeMux_MultiSegmentVariableKeepsEscapedSeparator(t *testing.T) {
 func TestServeMux_RoutingMissAllocs(t *testing.T) {
 	const routes = 100
 	mux := runtime.NewServeMux()
+	// Patterns that differ only in their verb are all tried.
 	for i := 0; i < routes; i++ {
-		if err := mux.HandlePath(http.MethodPost, fmt.Sprintf("/v1/svc%d/{id}", i), func(http.ResponseWriter, *http.Request, map[string]string) {}); err != nil {
+		if err := mux.HandlePath(http.MethodPost, fmt.Sprintf("/v1/{id}:verb%d", i), func(http.ResponseWriter, *http.Request, map[string]string) {}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// The pattern registered first is tried last.
-	req := httptest.NewRequest(http.MethodGet, "/v1/svc0/abc", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/abc:verb0", nil)
 
 	var code int
 	allocs := testing.AllocsPerRun(100, func() {
@@ -1572,6 +1575,140 @@ func TestServeMux_RoutingMissAllocs(t *testing.T) {
 	}
 }
 
+// Of many handlers, those whose pattern cannot match the path are not tried.
+// Trying one whose verb the path ends in allocates.
+func TestServeMux_RoutingVerbAllocs(t *testing.T) {
+	const routes = 100
+	mux := runtime.NewServeMux()
+	for i := 0; i < routes; i++ {
+		if err := mux.HandlePath(http.MethodPost, fmt.Sprintf("/v1/svc%d/{id}:cancel", i), func(http.ResponseWriter, *http.Request, map[string]string) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// These end before the path does.
+	for i := range 20 {
+		if err := mux.HandlePath(http.MethodPost, fmt.Sprintf("/v1/svc0:action%d", i), func(http.ResponseWriter, *http.Request, map[string]string) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The pattern registered first is last in the order of handlers.
+	req := httptest.NewRequest(http.MethodPost, "/v1/svc0/abc:cancel", nil)
+
+	var code int
+	allocs := testing.AllocsPerRun(100, func() {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		code = w.Code
+	})
+	if code != http.StatusOK {
+		t.Errorf("status = %d; want %d", code, http.StatusOK)
+	}
+	if allocs >= routes {
+		t.Errorf("POST on a mux with %d routes: %v allocations; want fewer than one per route", routes, allocs)
+	}
+}
+
+// A Pattern keeps its own copy of the pool, however many handlers there are.
+func TestServeMux_PoolEditedAfterHandle(t *testing.T) {
+	for _, others := range []int{0, 100} {
+		mux := runtime.NewServeMux()
+		for i := range others {
+			if err := mux.HandlePath(http.MethodGet, fmt.Sprintf("/other%d", i), func(http.ResponseWriter, *http.Request, map[string]string) {}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pool := []string{"a"}
+		pattern := runtime.MustPattern(runtime.NewPattern(1, []int{int(utilities.OpLitPush), 0}, pool, ""))
+		mux.Handle(http.MethodGet, pattern, func(http.ResponseWriter, *http.Request, map[string]string) {})
+		pool[0] = "b"
+
+		for path, want := range map[string]int{"/a": http.StatusOK, "/b": http.StatusNotFound} {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+			if w.Code != want {
+				t.Errorf("GET %s with %d other handlers: status = %d; want %d", path, others, w.Code, want)
+			}
+		}
+	}
+}
+
+// A mux with many handlers must answer like the first of them, in the order
+// they are tried, that does not answer 404 when it is the only one.
+func TestServeMux_ManyHandlersKeepOrder(t *testing.T) {
+	var patterns, others []string
+	for _, first := range []string{"a", "b", "a:x/b", "{p=*}", "{p=a/*}", "{p=**}", "a/{p=**}", "{p=**}/b"} {
+		for _, second := range []string{"", "/a", "/{q}"} {
+			for _, verb := range []string{"", ":x", ":x:y"} {
+				patterns = append(patterns, "/"+first+second+verb)
+			}
+		}
+	}
+	rand.New(rand.NewSource(1)).Shuffle(len(patterns), func(i, j int) {
+		patterns[i], patterns[j] = patterns[j], patterns[i]
+	})
+	for i := range 100 {
+		others = append(others, fmt.Sprintf("/other%d", i))
+	}
+	paths := []string{""}
+	for range 3 {
+		for _, path := range paths {
+			for _, component := range []string{"a", "b", "%62", "%zz"} {
+				paths = append(paths, path+"/"+component)
+			}
+		}
+	}
+
+	var called string
+	newMux := func(patterns ...string) *runtime.ServeMux {
+		mux := runtime.NewServeMux(runtime.WithUnescapingMode(runtime.UnescapingModeAllExceptReserved))
+		for _, pattern := range patterns {
+			if err := mux.HandlePath(http.MethodGet, pattern, func(_ http.ResponseWriter, _ *http.Request, params map[string]string) {
+				called = fmt.Sprint(pattern, params)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return mux
+	}
+	serve := func(mux *runtime.ServeMux, path string) string {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.URL = &url.URL{Path: path, RawPath: path}
+		w := httptest.NewRecorder()
+		called = ""
+		mux.ServeHTTP(w, req)
+		return fmt.Sprint(w.Code, called)
+	}
+
+	for group := range slices.Chunk(patterns, 8) {
+		many := newMux(append(group[:len(group):len(group)], others...)...)
+
+		// Patterns with a verb go first, and the last registered first among each.
+		var verb, verbless []*runtime.ServeMux
+		for _, pattern := range slices.Backward(group) {
+			if strings.HasSuffix(pattern, ":x") || strings.HasSuffix(pattern, ":y") {
+				verb = append(verb, newMux(pattern))
+			} else {
+				verbless = append(verbless, newMux(pattern))
+			}
+		}
+		alone := append(verb, verbless...)
+
+		for _, path := range paths[1:] {
+			for _, suffix := range []string{"", ":x", ":x:y", "/"} {
+				want := "404"
+				for _, mux := range alone {
+					if want = serve(mux, path+suffix); want != "404" {
+						break
+					}
+				}
+				if got := serve(many, path+suffix); got != want {
+					t.Errorf("%v: GET %s: got %s; want %s", group, path+suffix, got, want)
+				}
+			}
+		}
+	}
+}
+
 // BenchmarkMuxServeHTTP routes a request whose path splits into many
 // components against a mux with many registered patterns, none of which match.
 // The routing cost has to stay proportional to the path, not to the path
@@ -1579,13 +1716,12 @@ func TestServeMux_RoutingMissAllocs(t *testing.T) {
 // BenchmarkServeHTTPRouting measures routing against a mux with many registered patterns.
 //
 // The request is built to match the pattern registered first, which is the one ServeHTTP tries
-// last: Handle prepends, so the handler slice is in reverse registration order. Every other
-// pattern is therefore attempted and rejected first, which is what a request pays in the worst
-// case and what makes any per-attempt allocation scale with the number of registered routes.
+// last: the handler slice is in reverse registration order. This is what a request pays in the
+// worst case and what makes any cost per registered route visible.
 // The benchmark is parameterised by route count so that scaling shows up as a changing
 // allocs/op rather than hiding inside one number.
 func BenchmarkServeHTTPRouting(b *testing.B) {
-	for _, routes := range []int{20, 100} {
+	for _, routes := range []int{20, 100, 1000} {
 		b.Run(fmt.Sprintf("routes=%d", routes), func(b *testing.B) {
 			mux := runtime.NewServeMux()
 			for i := 0; i < routes; i++ {

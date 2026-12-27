@@ -3,6 +3,7 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -163,7 +164,7 @@ func NewPatternWithOptions(version int, ops []int, pool []string, verb string, o
 	}
 	pat := Pattern{
 		ops:       typedOps,
-		pool:      pool,
+		pool:      slices.Clone(pool),
 		vars:      vars,
 		stacksize: maxstack,
 		tailLen:   tailLen,
@@ -212,7 +213,7 @@ func (p Pattern) matchAndEscape(components []string, verb string, unescapingMode
 	// the variable count are single digits.
 	//
 	// This matters beyond one allocation each: ServeHTTP calls matchAndEscape once per
-	// registered pattern until one matches, and both allocations happened before the
+	// candidate pattern until one matches, and both allocations happened before the
 	// non-match return below, so a request paid for them once for every route it did not
 	// match. With a few dozen routes registered that was the largest single source of
 	// allocations in routing.
@@ -442,23 +443,9 @@ func unescape(s string, mode UnescapingMode, multisegment bool) (string, error) 
 		mode = UnescapingModeAllCharacters
 	}
 
-	// Count %, check that they're well-formed.
-	n := 0
-	for i := 0; i < len(s); {
-		if s[i] == '%' {
-			n++
-			if i+2 >= len(s) || !ishex(s[i+1]) || !ishex(s[i+2]) {
-				s = s[i:]
-				if len(s) > 3 {
-					s = s[:3]
-				}
-
-				return "", MalformedSequenceError(s)
-			}
-			i += 3
-		} else {
-			i++
-		}
+	n, err := countEscapes(s)
+	if err != nil {
+		return "", err
 	}
 
 	if n == 0 {
@@ -483,4 +470,26 @@ func unescape(s string, mode UnescapingMode, multisegment bool) (string, error) 
 	}
 
 	return t.String(), nil
+}
+
+// countEscapes counts the % in s and checks that they're well-formed.
+func countEscapes(s string) (int, error) {
+	n := 0
+	for i := 0; i < len(s); {
+		if s[i] == '%' {
+			n++
+			if i+2 >= len(s) || !ishex(s[i+1]) || !ishex(s[i+2]) {
+				s = s[i:]
+				if len(s) > 3 {
+					s = s[:3]
+				}
+
+				return 0, MalformedSequenceError(s)
+			}
+			i += 3
+		} else {
+			i++
+		}
+	}
+	return n, nil
 }
