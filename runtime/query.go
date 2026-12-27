@@ -89,8 +89,12 @@ func (*DefaultQueryParser) Parse(msg proto.Message, values url.Values, filter *u
 		}
 
 		msgValue := msg.ProtoReflect()
-		fieldPath := normalizeFieldPath(msgValue, splitFieldPath(fieldKey, &one))
+		fieldPath, known := normalizeFieldPath(msgValue, splitFieldPath(fieldKey, &one))
 		if filter.HasCommonPrefix(fieldPath) || containsFilteredField(filter, fieldPath) {
+			continue
+		}
+		if !known {
+			grpclog.Infof("field not found in %q: %q", msgValue.Descriptor().FullName(), fieldKey)
 			continue
 		}
 		field := strings.Join(fieldPath, ".") + mapKey
@@ -148,11 +152,12 @@ func PopulateFieldFromPath(msg proto.Message, fieldPathString string, value stri
 
 // normalizeFieldPath replaces the elements of fieldPath with the proto names of
 // the fields they select. Elements after the first one that cannot be followed
-// are kept as they are.
-func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []string {
+// are kept as they are. It also reports whether all fields it looked up exist.
+func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) ([]string, bool) {
 	// newFieldPath stays nil while every element is already a proto name, so
 	// the common case returns fieldPath without a copy.
 	var newFieldPath []string
+	known := true
 	for i, fieldName := range fieldPath {
 		fields := msgValue.Descriptor().Fields()
 		// Like protojson, prefer the JSON name: it may be the proto name of another field.
@@ -161,6 +166,7 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 			fieldDesc = fields.ByTextName(fieldName)
 		}
 		if fieldDesc == nil {
+			known = false
 			break
 		}
 
@@ -187,9 +193,9 @@ func normalizeFieldPath(msgValue protoreflect.Message, fieldPath []string) []str
 	}
 
 	if newFieldPath == nil {
-		return fieldPath
+		return fieldPath, known
 	}
-	return append(newFieldPath, fieldPath[len(newFieldPath):]...)
+	return append(newFieldPath, fieldPath[len(newFieldPath):]...), known
 }
 
 func populateFieldValueFromPath(msgValue protoreflect.Message, fieldPath []string, values []string, hasMapKey bool) error {
