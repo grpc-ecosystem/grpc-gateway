@@ -121,6 +121,40 @@ func TestMerge_PathCollisionIdenticalValues(t *testing.T) {
 	}
 }
 
+func TestMerge_PathsExtensions(t *testing.T) {
+	// Paths can contain arbitrary x-* values alongside the path items.
+	// Neither the keys nor the contents of extensions describe operations.
+	a := `{
+  "openapi": "3.1.0",
+  "info": { "title": "a", "version": "1" },
+  "paths": {
+    "/users": { "get": { "operationId": "ListUsers", "responses": { "200": { "description": "ok" } } } },
+    "x-owner": "users",
+    "x-label-{id}": { "get": { "operationId": "ListUsers" } }
+  }
+}`
+	b := `{
+  "openapi": "3.1.0",
+  "info": { "title": "b", "version": "1" },
+  "paths": { "x-label-{name}": ["public"] }
+}`
+	out, err := Merge([]Input{
+		{Name: "a.json", Data: []byte(a)},
+		{Name: "b.json", Data: []byte(b)},
+	})
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	var got struct{ Paths map[string]any }
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Paths["x-owner"] != "users" || got.Paths["x-label-{id}"] == nil ||
+		got.Paths["x-label-{name}"] == nil || got.Paths["/users"] == nil {
+		t.Errorf("unexpected paths: %v", got.Paths)
+	}
+}
+
 func TestMerge_DuplicateOperationID(t *testing.T) {
 	// protoc-gen-openapiv3 only keeps operationIds unique within one file:
 	// services of the same name in two packages both get
@@ -150,9 +184,9 @@ func TestMerge_DuplicateOperationID(t *testing.T) {
 			b: `{
   "openapi": "3.1.0",
   "info": { "title": "b", "version": "1.0.0" },
-  "webhooks": { "userFetched": { "post": { "operationId": "UserService_GetUser", "responses": { "200": { "description": "ok" } } } } }
+  "webhooks": { "x-userFetched": { "post": { "operationId": "UserService_GetUser", "responses": { "200": { "description": "ok" } } } } }
 }`,
-			where: `post webhooks."userFetched" in b.json`,
+			where: `post webhooks."x-userFetched" in b.json`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

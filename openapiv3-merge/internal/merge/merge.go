@@ -40,6 +40,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // Input is a single OpenAPI 3.1 JSON document to merge.
@@ -363,6 +364,9 @@ func checkPathShapes(docs []*document) error {
 	var shapes []string
 	for _, d := range docs {
 		for _, k := range d.Paths.keys {
+			if strings.HasPrefix(k, "x-") {
+				continue
+			}
 			shape := pathShape(k)
 			g, ok := groups[shape]
 			if !ok {
@@ -422,6 +426,11 @@ var pathItemMethods = []string{"get", "put", "post", "delete", "options", "head"
 // of the same name in two packages both get "<Service>_<Method>". An id that
 // is already in seen is an error.
 func recordOperationIDs(seen map[string]string, field, key string, item json.RawMessage, srcName string) error {
+	// OpenAPI 3.1 §4.8.8 allows extensions of any type in the Paths Object.
+	// Webhook names, on the other hand, may start with "x-" and still name a path item.
+	if field == "paths" && strings.HasPrefix(key, "x-") {
+		return nil
+	}
 	var ops map[string]json.RawMessage
 	if err := json.Unmarshal(item, &ops); err != nil {
 		return fmt.Errorf("%s.%q: %w", field, key, err)
