@@ -606,16 +606,25 @@ func (j *JSONPb) Delimiter() []byte {
 	return []byte("\n")
 }
 
+// convFromType converts a JSON object key to a map key. protojson reads an
+// integer key with strconv and not as a JSON number, so "01" is valid and "1e2"
+// is not. See parseMapKey for the query parameters.
 var (
 	convFromType = map[reflect.Kind]reflect.Value{
 		reflect.String:  reflect.ValueOf(String),
 		reflect.Bool:    reflect.ValueOf(Bool),
 		reflect.Float64: reflect.ValueOf(Float64),
 		reflect.Float32: reflect.ValueOf(Float32),
-		reflect.Int64:   reflect.ValueOf(Int64),
-		reflect.Int32:   reflect.ValueOf(Int32),
-		reflect.Uint64:  reflect.ValueOf(Uint64),
-		reflect.Uint32:  reflect.ValueOf(Uint32),
-		reflect.Slice:   reflect.ValueOf(Bytes),
+		reflect.Int64:   reflect.ValueOf(func(s string) (int64, error) { return strconv.ParseInt(s, 10, 64) }),
+		reflect.Int32: reflect.ValueOf(func(s string) (int32, error) {
+			v, err := strconv.ParseInt(s, 10, 32)
+			return int32(v), err
+		}),
+		reflect.Uint64: reflect.ValueOf(func(s string) (uint64, error) { return strconv.ParseUint(s, 10, 64) }),
+		reflect.Uint32: reflect.ValueOf(func(s string) (uint32, error) {
+			v, err := strconv.ParseUint(s, 10, 32)
+			return uint32(v), err
+		}),
+		reflect.Slice: reflect.ValueOf(Bytes),
 	}
 )
