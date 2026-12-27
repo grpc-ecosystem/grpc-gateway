@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 	field_mask "google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func newFieldMask(paths ...string) *field_mask.FieldMask {
@@ -72,6 +73,30 @@ func TestFieldMaskFromRequestBody(t *testing.T) {
 			msg:      &examplepb.ABitOfEverything{},
 			input:    `{"single_nested": {"name":"bob", "amount": 2}, "uuid":"1234"}`,
 			expected: newFieldMask("single_nested.name", "single_nested.amount", "uuid"),
+		},
+		{
+			name:     "struct body",
+			msg:      &structpb.Struct{},
+			input:    `{"profile":{"name":"Ada"},"settings":{}}`,
+			expected: newFieldMask("profile.name", "settings"),
+		},
+		{
+			name:     "struct body with fields key",
+			msg:      &structpb.Struct{},
+			input:    `{"fields":{"name":"Ada"}}`,
+			expected: newFieldMask("fields.name"),
+		},
+		{
+			name:     "value body",
+			msg:      &structpb.Value{},
+			input:    `{"profile":{"name":"Ada"},"tags":["a"]}`,
+			expected: newFieldMask("profile.name", "tags"),
+		},
+		{
+			name:     "empty struct body",
+			msg:      &structpb.Struct{},
+			input:    `{}`,
+			expected: newFieldMask(),
 		},
 		{
 			name:     "struct",
