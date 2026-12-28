@@ -5971,6 +5971,11 @@ func TestTemplateToOpenAPIPathExpandSlashed(t *testing.T) {
 		// Fields with a custom json_name.
 		{"/test/{json_name=test_cases/*}", "/test/test_cases/{testCase}", getParameters([]string{"json_name"}), []string{"testCase"}, true},
 		{"/test/{field_abc.field_newName=test_cases/*}", "/test/test_cases/{testCase}", getParameters([]string{"field_abc.field_newName"}), []string{"testCase"}, true},
+		// "**" spans any number of path segments, so it can't be expanded into path parameters.
+		{"/v1/{name=**}:getPolicy", "/v1/{name}:getPolicy", getParameters([]string{"name"}), []string{"name"}, true},
+		{"/v1/{name=files/**}", "/v1/{name}", getParameters([]string{"name"}), []string{"name"}, true},
+		{"/v1/{name=projects/*/files/**}", "/v1/{name}", getParameters([]string{"name"}), []string{"name"}, true},
+		{"/v1/{parent=projects/*}/{name=files/**}", "/v1/projects/{project}/{name}", getParameters([]string{"parent", "name"}), []string{"name", "project"}, true},
 	}
 	reg := descriptor.NewRegistry()
 	reg.SetExpandSlashedPathPatterns(true)

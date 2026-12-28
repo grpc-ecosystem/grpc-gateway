@@ -1715,7 +1715,10 @@ func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, r
 		}
 		paramName := paramPattern[0]
 		pattern := paramPattern[1]
-		if pattern == "*" {
+		patternParts := strings.Split(pattern, "/")
+		// "**" matches any number of segments, which can't be described by
+		// separate path parameters, so keep the original parameter.
+		if pattern == "*" || slices.Contains(patternParts, "**") {
 			expandedPathParts = append(expandedPathParts, pathPart)
 			continue
 		}
@@ -1731,7 +1734,6 @@ func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, r
 			panic(fmt.Sprintf("Path parameter %q not found in path parameters", paramName))
 		}
 		pathParam := modifiedPathParams[pathParamIndex]
-		patternParts := strings.Split(pattern, "/")
 		for _, patternPart := range patternParts {
 			if patternPart != "*" {
 				expandedPathParts = append(expandedPathParts, patternPart)

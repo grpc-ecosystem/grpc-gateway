@@ -612,7 +612,8 @@ The URI is now pretty descriptive and there are two path parameters `publisher` 
 Caveats:
 
 - the fact that the original `name` parameter is missing might complicate the usage of the API if you intend to pass in the `name` parameters from the resources,
-- when the `expand_slashed_path_patterns` compiler flag is enabled, the [`path_param_name`](#path-parameters) field annotation is ignored.
+- when the `expand_slashed_path_patterns` compiler flag is enabled, the [`path_param_name`](#path-parameters) field annotation is ignored,
+- a path parameter whose pattern contains `**` (e.g. `{name=files/**}`) is not expanded, because `**` matches any number of path segments.
 
 ### Output format
 
