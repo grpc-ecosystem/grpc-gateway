@@ -1957,12 +1957,23 @@ func TestServerSentEvents(t *testing.T) {
 }
 
 func TestServerSentEventsError(t *testing.T) {
-	// The number of messages before the error depends on the other tests.
-	_, body := getServerSentEvents(t, "/v1/example/a_bit_of_everything?error=true")
-	if len(body) > 2 {
-		body = body[len(body)-2:]
+	// The server lists what the tests have created, and fails after that.
+	apiURL := "http://localhost:8088/v1/example/a_bit_of_everything"
+	created, err := http.Post(apiURL, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatalf("http.Post(%q) failed with %v; want success", apiURL, err)
 	}
-	if diff := cmp.Diff(body, []string{`data: {"error":{"code":3,"message":"error","details":[]}}`, ""}); diff != "" {
+	created.Body.Close()
+
+	resp, body := getServerSentEvents(t, "/v1/example/a_bit_of_everything?error=true")
+	if got, want := resp.StatusCode, http.StatusOK; got != want {
+		t.Errorf("resp.StatusCode = %d; want %d", got, want)
+	}
+	if len(body) < 4 {
+		t.Fatalf("got %q; want a message and an error", body)
+	}
+	want := []string{`data: {"error":{"code":3,"message":"error","details":[]}}`, ""}
+	if diff := cmp.Diff(body[len(body)-2:], want); diff != "" {
 		t.Error(diff)
 	}
 }
