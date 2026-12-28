@@ -189,8 +189,7 @@ func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, 
 	ann, _ := fieldSchemaAnnotation(field)
 	deprecated := parentDeprecated || fieldDeprecated(field) || ann.GetDeprecated()
 
-	if field.GetType() == descriptorpb.FieldDescriptorProto_TYPE_MESSAGE &&
-		!isQueryValueMessage(field.GetTypeName()) {
+	if isMessageField(field) && !isQueryValueMessage(field.GetTypeName()) {
 		// A message the runtime can't read from a single query value: a
 		// non-WKT message, or google.protobuf.Any or ListValue. The runtime
 		// sets their fields one by one instead ("detail.typeUrl",
@@ -1124,7 +1123,7 @@ func (b *schemaBuilder) fieldConsumedByPathParams(field *descriptor.Field, param
 	if isPathParam(field, params) {
 		return true
 	}
-	if field.GetType() != descriptorpb.FieldDescriptorProto_TYPE_MESSAGE ||
+	if !isMessageField(field) ||
 		field.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED {
 		return false
 	}

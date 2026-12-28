@@ -1,0 +1,107 @@
+file_to_generate: "search/v1/search.proto"
+proto_file: {
+  name: "search/v1/search.proto"
+  package: "search.v1"
+  message_type: {
+    name: "SearchRequest"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+    field: {
+      name: "filter"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_GROUP
+      type_name: ".search.v1.SearchRequest.Filter"
+      json_name: "filter"
+    }
+    field: {
+      name: "item"
+      number: 3
+      label: LABEL_REPEATED
+      type: TYPE_GROUP
+      type_name: ".search.v1.SearchRequest.Item"
+      json_name: "item"
+    }
+    nested_type: {
+      name: "Filter"
+      field: {
+        name: "kind"
+        number: 1
+        label: LABEL_OPTIONAL
+        type: TYPE_STRING
+        json_name: "kind"
+      }
+      field: {
+        name: "owner"
+        number: 2
+        label: LABEL_OPTIONAL
+        type: TYPE_STRING
+        json_name: "owner"
+      }
+    }
+    nested_type: {
+      name: "Item"
+      field: {
+        name: "sku"
+        number: 1
+        label: LABEL_OPTIONAL
+        type: TYPE_STRING
+        json_name: "sku"
+      }
+    }
+  }
+  service: {
+    name: "SearchService"
+    method: {
+      name: "Search"
+      input_type: ".search.v1.SearchRequest"
+      output_type: ".search.v1.SearchRequest"
+      options: {
+        [google.api.http]: {
+          get: "/v1/search/{id}"
+        }
+      }
+    }
+    method: {
+      name: "SearchKind"
+      input_type: ".search.v1.SearchRequest"
+      output_type: ".search.v1.SearchRequest"
+      options: {
+        [google.api.http]: {
+          get: "/v1/kinds/{filter.kind}"
+        }
+      }
+    }
+    method: {
+      name: "PostSearch"
+      input_type: ".search.v1.SearchRequest"
+      output_type: ".search.v1.SearchRequest"
+      options: {
+        [google.api.http]: {
+          post: "/v1/search"
+          body: "*"
+        }
+      }
+    }
+    method: {
+      name: "PostSearchKindOwner"
+      input_type: ".search.v1.SearchRequest"
+      output_type: ".search.v1.SearchRequest"
+      options: {
+        [google.api.http]: {
+          post: "/v1/kinds/{filter.kind}/owners/{filter.owner}"
+          body: "*"
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "github.com/example/search/v1;searchv1"
+  }
+  syntax: "proto2"
+}
