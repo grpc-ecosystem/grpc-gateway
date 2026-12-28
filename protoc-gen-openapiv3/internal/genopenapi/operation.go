@@ -1065,9 +1065,12 @@ func needsRequestBody(method string, allowDeleteBody bool) bool {
 	return false
 }
 
+// isPathParam reports whether field is bound to one of params, which are
+// relative to field's message. A longer path such as "parent.id" can have the
+// same target as "id" when a message contains itself, so it doesn't count.
 func isPathParam(field *descriptor.Field, params []descriptor.Parameter) bool {
 	for _, p := range params {
-		if p.Target == field {
+		if p.Target == field && len(p.FieldPath) == 1 {
 			return true
 		}
 	}

@@ -1,0 +1,58 @@
+file_to_generate: "category/v1/category.proto"
+proto_file: {
+  name: "category/v1/category.proto"
+  package: "category.v1"
+  message_type: {
+    name: "Category"
+    field: {
+      name: "id"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "id"
+    }
+    field: {
+      name: "title"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "title"
+    }
+    field: {
+      name: "parent"
+      number: 3
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".category.v1.Category"
+      json_name: "parent"
+    }
+  }
+  service: {
+    name: "CategoryService"
+    method: {
+      name: "FindCategory"
+      input_type: ".category.v1.Category"
+      output_type: ".category.v1.Category"
+      options: {
+        [google.api.http]: {
+          get: "/v1/categories/{parent.id}/children"
+        }
+      }
+    }
+    method: {
+      name: "CreateCategory"
+      input_type: ".category.v1.Category"
+      output_type: ".category.v1.Category"
+      options: {
+        [google.api.http]: {
+          post: "/v1/categories/{parent.id}/children"
+          body: "*"
+        }
+      }
+    }
+  }
+  options: {
+    go_package: "github.com/example/category/v1;categoryv1"
+  }
+  syntax: "proto3"
+}
