@@ -793,6 +793,75 @@ func TestApplyTemplateOpaquePathParams(t *testing.T) {
 	}
 }
 
+// TestApplyTemplateOneofEnumPathParam checks that the handlers set the oneof
+// wrapper before they assign an enum path parameter through it.
+func TestApplyTemplateOneofEnumPathParam(t *testing.T) {
+	for _, syntax := range []string{"proto2", "proto3"} {
+		t.Run(syntax, func(t *testing.T) {
+			fileDesc := &descriptorpb.FileDescriptorProto{
+				Name:    proto.String("example.proto"),
+				Package: proto.String("example"),
+				Syntax:  proto.String(syntax),
+				Options: &descriptorpb.FileOptions{GoPackage: proto.String("example.com/example;example_pb")},
+				EnumType: []*descriptorpb.EnumDescriptorProto{{
+					Name:  proto.String("Color"),
+					Value: []*descriptorpb.EnumValueDescriptorProto{{Name: proto.String("RED"), Number: proto.Int32(0)}},
+				}},
+				MessageType: []*descriptorpb.DescriptorProto{{
+					Name: proto.String("ExampleMessage"),
+					Field: []*descriptorpb.FieldDescriptorProto{{
+						Name:       proto.String("kind"),
+						Number:     proto.Int32(1),
+						Label:      descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+						Type:       descriptorpb.FieldDescriptorProto_TYPE_ENUM.Enum(),
+						TypeName:   proto.String(".example.Color"),
+						OneofIndex: proto.Int32(0),
+					}},
+					OneofDecl: []*descriptorpb.OneofDescriptorProto{{Name: proto.String("choice")}},
+				}},
+			}
+			reg := descriptor.NewRegistry()
+			if err := reg.Load(&pluginpb.CodeGeneratorRequest{ProtoFile: []*descriptorpb.FileDescriptorProto{fileDesc}}); err != nil {
+				t.Fatalf("registry load failed: %v", err)
+			}
+			msg, err := reg.LookupMsg("", ".example.ExampleMessage")
+			if err != nil {
+				t.Fatalf("reg.LookupMsg failed: %v", err)
+			}
+			meth := &descriptor.Method{
+				MethodDescriptorProto: &descriptorpb.MethodDescriptorProto{Name: proto.String("Example")},
+				RequestType:           msg,
+				ResponseType:          msg,
+			}
+			svc := &descriptor.Service{
+				File:                   msg.File,
+				ServiceDescriptorProto: &descriptorpb.ServiceDescriptorProto{Name: proto.String("ExampleService")},
+				Methods:                []*descriptor.Method{meth},
+			}
+			meth.Service = svc
+			meth.Bindings = []*descriptor.Binding{{
+				Method:     meth,
+				HTTPMethod: "GET",
+				PathTmpl:   compilePath(t, "/v1/{kind}"),
+				PathParams: []descriptor.Parameter{{
+					FieldPath: descriptor.FieldPath{{Name: "kind", Target: msg.Fields[0]}},
+					Target:    msg.Fields[0],
+					Method:    meth,
+				}},
+			}}
+			msg.File.Services = []*descriptor.Service{svc}
+
+			got, err := applyTemplate(param{File: msg.File, RegisterFuncSuffix: "Handler"}, reg)
+			if err != nil {
+				t.Fatalf("applyTemplate failed: %v", err)
+			}
+			if n := strings.Count(got, "protoReq.Choice =&ExampleMessage_Kind{}"); n != 2 {
+				t.Errorf("generated code sets the oneof wrapper %d times (want 2, for client and local handlers): %s", n, got)
+			}
+		})
+	}
+}
+
 func TestApplyTemplateOpaqueNonMessageBody(t *testing.T) {
 	updateMaskDesc := &descriptorpb.FieldDescriptorProto{
 		Name:     proto.String("update_mask"),

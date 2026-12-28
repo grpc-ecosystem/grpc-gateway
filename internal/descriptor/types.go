@@ -338,9 +338,10 @@ func (p Parameter) IsRepeated() bool {
 	return p.Target.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED
 }
 
-// IsProto2 returns true if the field is proto2, otherwise false is returned.
+// IsProto2 returns true if the field is proto2 and not a oneof member, which
+// protoc-gen-go declares as a value rather than a pointer.
 func (p Parameter) IsProto2() bool {
-	return p.Target.Message.File.proto2()
+	return p.Target.Message.File.proto2() && p.Target.OneofIndex == nil
 }
 
 // Body describes a http (request|response) body to be sent to the (method|client).

@@ -530,6 +530,12 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 	{{- end }}
 {{- end}}
 {{- if not $param.IsNestedProto3 }}
+{{- if and $enum (not $UseOpaqueAPI) }}
+	{{- $protoReq := $param.AssignableExprPrep "protoReq" $binding.Method.Service.File.GoPkg.Path -}}
+	{{- if ne "" $protoReq }}
+	{{ printf "%s" $protoReq }}
+	{{- end }}
+{{- end }}
 {{- if and $enum $param.IsRepeated }}
 	s := make([]{{ $enum.GoType $param.Method.Service.File.GoPkg.Path }}, len(es))
 	for i, v := range es {
@@ -780,6 +786,12 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 	{{- end }}
 {{- end}}
 {{- if not $param.IsNestedProto3 }}
+{{- if and $enum (not $UseOpaqueAPI) }}
+	{{- $protoReq := $param.AssignableExprPrep "protoReq" $binding.Method.Service.File.GoPkg.Path -}}
+	{{- if ne "" $protoReq }}
+	{{ printf "%s" $protoReq }}
+	{{- end }}
+{{- end }}
 {{- if and $enum $param.IsRepeated }}
 	s := make([]{{ $enum.GoType $param.Method.Service.File.GoPkg.Path }}, len(es))
 	for i, v := range es {
