@@ -21,6 +21,7 @@ go_library(
         "pattern.go",
         "proto2_convert.go",
         "query.go",
+        "server_sent_events.go",
     ],
     importpath = "github.com/grpc-ecosystem/grpc-gateway/v2/runtime",
     deps = [
@@ -72,6 +73,7 @@ go_test(
         "query_fuzz_test.go",
         "query_internal_test.go",
         "query_test.go",
+        "server_sent_events_test.go",
     ],
     embed = [":runtime"],
     deps = [

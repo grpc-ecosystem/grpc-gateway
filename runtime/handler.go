@@ -36,17 +36,45 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 		return
 	}
 
-	var delimiter []byte
-	if d, ok := marshaler.(Delimited); ok {
-		delimiter = d.Delimiter()
-	} else {
-		delimiter = []byte("\n")
+	var wroteHeader bool
+	keepAlive := func() {
+		if !wroteHeader {
+			w.Header().Set("Content-Type", eventStreamContentType)
+			wroteHeader = true
+		}
+		// If the client is gone the context is canceled, and recv returns.
+		if _, err := io.WriteString(w, eventStreamComment); err != nil {
+			grpclog.Errorf("Failed to send keep-alive comment: %v", err)
+			return
+		}
+		if err := rc.Flush(); err != nil {
+			grpclog.Errorf("Failed to flush keep-alive comment: %v", err)
+		}
 	}
 
-	var wroteHeader bool
-	for {
-		resp, err := recv()
+	next := recv
+	// events is set if the messages are sent as server-sent events.
+	var events *eventMarshaler
+	if mux.serverSentEvents != nil && acceptsServerSentEvents(req) {
+		events = &eventMarshaler{marshaler}
+		marshaler = events
+		if interval := mux.serverSentEvents.KeepAlive; interval > 0 {
+			next = func() (proto.Message, error) {
+				return recvWithKeepAlive(recv, interval, keepAlive)
+			}
+		}
+	}
+	delimiter := streamDelimiter(marshaler)
+
+	for first := true; ; first = false {
+		resp, err := next()
 		if errors.Is(err, io.EOF) {
+			if events != nil && !wroteHeader {
+				// EventSource connects again when a stream ends, unless the
+				// status is 204.
+				w.Header().Del("Transfer-Encoding")
+				w.WriteHeader(http.StatusNoContent)
+			}
 			return
 		}
 		if err != nil {
@@ -70,17 +98,25 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 			body = rb.XXX_ResponseBody()
 		}
 
+		httpBody, isHTTPBody := body.(*httpbody.HttpBody)
+		if first && isHTTPBody && events != nil {
+			// The bytes are sent as they are. They may be events already.
+			marshaler, events, next = events.Marshaler, nil, recv
+			delimiter = streamDelimiter(marshaler)
+		}
+
 		if !wroteHeader {
 			w.Header().Set("Content-Type", streamContentType(marshaler, body))
 		}
 
 		var buf []byte
-		httpBody, isHTTPBody := body.(*httpbody.HttpBody)
 		switch {
 		case respRw == nil:
 			buf, err = marshaler.Marshal(errorChunk(status.New(codes.Internal, "empty response")))
 		case isHTTPBody:
 			buf = httpBody.GetData()
+		case events != nil:
+			buf, err = events.marshalEvent(mux.serverSentEvents.event(ctx, resp), map[string]interface{}{"result": body})
 		default:
 			buf, err = marshaler.Marshal(map[string]interface{}{"result": body})
 		}
@@ -257,10 +293,24 @@ func streamContentType(marshaler Marshaler, v any) string {
 	return marshaler.ContentType(v)
 }
 
+// streamDelimiter returns the delimiter of marshaler if it implements Delimited,
+// otherwise a newline.
+func streamDelimiter(marshaler Marshaler) []byte {
+	if d, ok := marshaler.(Delimited); ok {
+		return d.Delimiter()
+	}
+	return []byte("\n")
+}
+
 func handleForwardResponseStreamError(ctx context.Context, wroteHeader bool, marshaler Marshaler, w http.ResponseWriter, req *http.Request, mux *ServeMux, err error, delimiter []byte) {
 	st := mux.streamErrorHandler(ctx, err)
 	msg := errorChunk(st)
 	if !wroteHeader {
+		if events, ok := marshaler.(*eventMarshaler); ok {
+			// Without a message this is an error response, not a stream of events.
+			marshaler = events.Marshaler
+			delimiter = streamDelimiter(marshaler)
+		}
 		w.Header().Set("Content-Type", streamContentType(marshaler, msg))
 		w.WriteHeader(HTTPStatusFromCode(st.Code()))
 	}

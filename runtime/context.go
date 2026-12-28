@@ -422,6 +422,7 @@ func isPermanentHTTPHeader(hdr string) bool {
 		"If-None-Match",
 		"If-Schedule-Tag-Match",
 		"If-Unmodified-Since",
+		"Last-Event-Id",
 		"Max-Forwards",
 		"Origin",
 		"Pragma",

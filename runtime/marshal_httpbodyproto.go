@@ -35,10 +35,7 @@ func (h *HTTPBodyMarshaler) Marshal(v interface{}) ([]byte, error) {
 // Delimited, otherwise the newline ForwardResponseStream uses for a Marshaler
 // that does not.
 func (h *HTTPBodyMarshaler) Delimiter() []byte {
-	if d, ok := h.Marshaler.(Delimited); ok {
-		return d.Delimiter()
-	}
-	return []byte("\n")
+	return streamDelimiter(h.Marshaler)
 }
 
 // StreamContentType returns its specified content type in case v is a

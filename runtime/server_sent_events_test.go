@@ -1,0 +1,396 @@
+package runtime_test
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	pb "github.com/grpc-ecosystem/grpc-gateway/v2/runtime/internal/examplepb"
+	"google.golang.org/genproto/googleapis/api/httpbody"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+)
+
+// streamStep is what a call of recv returns, after a delay.
+type streamStep struct {
+	delay time.Duration
+	msg   proto.Message
+	err   error
+}
+
+// forwardStream forwards the steps, and the end of the stream after them, to a
+// client that accepts server-sent events.
+func forwardStream(t *testing.T, mux *runtime.ServeMux, marshaler runtime.Marshaler, steps ...streamStep) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept", "text/event-stream")
+	return forwardStreamTo(t, req, mux, marshaler, steps...)
+}
+
+func forwardStreamTo(t *testing.T, req *http.Request, mux *runtime.ServeMux, marshaler runtime.Marshaler, steps ...streamStep) *httptest.ResponseRecorder {
+	t.Helper()
+	recv := func() (proto.Message, error) {
+		if len(steps) == 0 {
+			return nil, io.EOF
+		}
+		step := steps[0]
+		steps = steps[1:]
+		time.Sleep(step.delay)
+		return step.msg, step.err
+	}
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+	resp := httptest.NewRecorder()
+	runtime.ForwardResponseStream(ctx, mux, marshaler, resp, req, recv)
+	return resp
+}
+
+// pipeMarshaler is a marshaler with its own delimiter and content type for streams.
+type pipeMarshaler struct {
+	runtime.HTTPBodyMarshaler
+}
+
+func (*pipeMarshaler) Delimiter() []byte            { return []byte("|") }
+func (*pipeMarshaler) StreamContentType(any) string { return "text/x-pipe" }
+
+// textMarshaler marshals everything as the same text.
+type textMarshaler struct {
+	runtime.JSONPb
+	text string
+}
+
+func (m *textMarshaler) Marshal(any) ([]byte, error) { return []byte(m.text), nil }
+
+func TestServerSentEvents(t *testing.T) {
+	json := &runtime.JSONPb{}
+	one := streamStep{msg: &pb.SimpleMessage{Id: "One"}}
+	two := streamStep{msg: &pb.SimpleMessage{Id: "Two"}}
+	outOfRange := streamStep{err: status.Error(codes.OutOfRange, "too far")}
+
+	for _, tt := range []struct {
+		name      string
+		marshaler runtime.Marshaler
+		steps     []streamStep
+		want      string
+	}{
+		{
+			name:      "messages",
+			marshaler: json,
+			steps:     []streamStep{one, two},
+			want:      "data: {\"result\":{\"id\":\"One\"}}\n\ndata: {\"result\":{\"id\":\"Two\"}}\n\n",
+		},
+		{
+			name:      "error after a message",
+			marshaler: json,
+			steps:     []streamStep{one, outOfRange},
+			want:      "data: {\"result\":{\"id\":\"One\"}}\n\ndata: {\"error\":{\"code\":11,\"message\":\"too far\"}}\n\n",
+		},
+		{
+			name:      "response_body",
+			marshaler: json,
+			steps:     []streamStep{{msg: fakeResponseBodyWrapper{one.msg}}},
+			want:      "data: {\"result\":\"One\"}\n\n",
+		},
+		{
+			name:      "empty response",
+			marshaler: json,
+			steps:     []streamStep{{}, two},
+			want:      "data: {\"error\":{\"code\":13,\"message\":\"empty response\"}}\n\ndata: {\"result\":{\"id\":\"Two\"}}\n\n",
+		},
+		{
+			name:      "marshaler with its own delimiter and stream content type",
+			marshaler: &pipeMarshaler{runtime.HTTPBodyMarshaler{Marshaler: json}},
+			steps:     []streamStep{one, outOfRange},
+			want:      "data: {\"result\":{\"id\":\"One\"}}\n\ndata: {\"error\":{\"code\":11,\"message\":\"too far\"}}\n\n",
+		},
+		{
+			name:      "data with more than one line",
+			marshaler: &textMarshaler{text: "a\nb\r\nc\rd\n\ne"},
+			steps:     []streamStep{one},
+			want:      "data: a\ndata: b\ndata: c\ndata: d\ndata: \ndata: e\n\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := runtime.NewServeMux(runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{}))
+			resp := forwardStream(t, mux, tt.marshaler, tt.steps...)
+			if resp.Code != http.StatusOK {
+				t.Errorf("status = %d, want %d", resp.Code, http.StatusOK)
+			}
+			if got, want := resp.Header().Get("Content-Type"), "text/event-stream"; got != want {
+				t.Errorf("Content-Type = %q, want %q", got, want)
+			}
+			if diff := cmp.Diff(tt.want, resp.Body.String()); diff != "" {
+				t.Errorf("unexpected body (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// EventSource connects again when a stream ends, unless the status is 204.
+func TestServerSentEventsWithoutMessages(t *testing.T) {
+	mux := runtime.NewServeMux(runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{}))
+	resp := forwardStream(t, mux, &runtime.JSONPb{})
+	if resp.Code != http.StatusNoContent {
+		t.Errorf("status = %d, want %d", resp.Code, http.StatusNoContent)
+	}
+	if body := resp.Body.String(); body != "" {
+		t.Errorf("body = %q, want none", body)
+	}
+	for _, h := range []string{"Content-Type", "Transfer-Encoding"} {
+		if v := resp.Header().Get(h); v != "" {
+			t.Errorf("%s = %q, want none", h, v)
+		}
+	}
+}
+
+// These responses have to be the same as without the option, although the
+// client accepts server-sent events.
+func TestServerSentEventsNotUsed(t *testing.T) {
+	json := &runtime.HTTPBodyMarshaler{Marshaler: &runtime.JSONPb{}}
+	pipe := &pipeMarshaler{*json}
+	chunk := streamStep{msg: &httpbody.HttpBody{ContentType: "text/event-stream", Data: []byte("data: 1\n\n")}}
+	outOfRange := streamStep{err: status.Error(codes.OutOfRange, "too far")}
+
+	for _, tt := range []struct {
+		name      string
+		marshaler runtime.Marshaler
+		steps     []streamStep
+	}{
+		{"error before a message", json, []streamStep{outOfRange}},
+		{"error before a message, own delimiter", pipe, []streamStep{outOfRange}},
+		{"HttpBody", json, []streamStep{chunk, chunk}},
+		{"HttpBody, own delimiter", pipe, []streamStep{chunk, chunk}},
+		{"HttpBody, then an error", json, []streamStep{chunk, outOfRange}},
+		{"HttpBody as response_body", json, []streamStep{{msg: fakeHTTPBodyResponseWrapper{
+			Message: &pb.SimpleMessage{Id: "One"},
+			body:    chunk.msg.(*httpbody.HttpBody),
+		}}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := runtime.NewServeMux(runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{
+				Event: func(context.Context, proto.Message) runtime.ServerSentEvent {
+					return runtime.ServerSentEvent{ID: "1", Type: "test"}
+				},
+				KeepAlive: time.Hour,
+			}))
+			want := forwardStream(t, runtime.NewServeMux(), tt.marshaler, tt.steps...)
+			got := forwardStream(t, mux, tt.marshaler, tt.steps...)
+			if got.Code != want.Code {
+				t.Errorf("status = %d, want %d", got.Code, want.Code)
+			}
+			if diff := cmp.Diff(want.Header(), got.Header()); diff != "" {
+				t.Errorf("unexpected header (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(want.Body.String(), got.Body.String()); diff != "" {
+				t.Errorf("unexpected body (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// A rewriter can replace some of the messages with events of its own.
+func TestServerSentEventsRewriter(t *testing.T) {
+	custom := &httpbody.HttpBody{ContentType: "text/event-stream", Data: []byte("retry: 1000\ndata: custom\n\n")}
+	mux := runtime.NewServeMux(
+		runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{}),
+		runtime.WithForwardResponseRewriter(func(_ context.Context, msg proto.Message) (any, error) {
+			if msg.(*pb.SimpleMessage).GetId() == "custom" {
+				return custom, nil
+			}
+			return msg, nil
+		}),
+	)
+	var steps []streamStep
+	for _, id := range []string{"One", "custom", "Two"} {
+		steps = append(steps, streamStep{msg: &pb.SimpleMessage{Id: id}})
+	}
+	resp := forwardStream(t, mux, &runtime.JSONPb{}, steps...)
+	// The delimiter after the custom event is one more blank line.
+	want := "data: {\"result\":{\"id\":\"One\"}}\n\nretry: 1000\ndata: custom\n\n\ndata: {\"result\":{\"id\":\"Two\"}}\n\n"
+	if diff := cmp.Diff(want, resp.Body.String()); diff != "" {
+		t.Errorf("unexpected body (-want +got):\n%s", diff)
+	}
+}
+
+func TestServerSentEventsAccept(t *testing.T) {
+	enabled := runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{})
+	for _, tt := range []struct {
+		name   string
+		accept []string
+		opts   []runtime.ServeMuxOption
+		want   bool
+	}{
+		{"EventSource", []string{"text/event-stream"}, []runtime.ServeMuxOption{enabled}, true},
+		{"list", []string{"application/json, text/event-stream"}, []runtime.ServeMuxOption{enabled}, true},
+		{"parameters", []string{"Text/Event-Stream ;q=0.9,*/*;q=0.1"}, []runtime.ServeMuxOption{enabled}, true},
+		{"second header", []string{"application/json", "text/event-stream"}, []runtime.ServeMuxOption{enabled}, true},
+		{"no header", nil, []runtime.ServeMuxOption{enabled}, false},
+		{"wildcard", []string{"*/*"}, []runtime.ServeMuxOption{enabled}, false},
+		{"other type", []string{"text/event-stream-2"}, []runtime.ServeMuxOption{enabled}, false},
+		{"not enabled", []string{"text/event-stream"}, nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header["Accept"] = tt.accept
+			resp := forwardStreamTo(t, req, runtime.NewServeMux(tt.opts...), &runtime.JSONPb{},
+				streamStep{msg: &pb.SimpleMessage{Id: "One"}})
+			contentType, body := "application/json", "{\"result\":{\"id\":\"One\"}}\n"
+			if tt.want {
+				contentType, body = "text/event-stream", "data: {\"result\":{\"id\":\"One\"}}\n\n"
+			}
+			if got := resp.Header().Get("Content-Type"); got != contentType {
+				t.Errorf("Content-Type = %q, want %q", got, contentType)
+			}
+			if got := resp.Body.String(); got != body {
+				t.Errorf("body = %q, want %q", got, body)
+			}
+		})
+	}
+}
+
+func TestServerSentEventsEvent(t *testing.T) {
+	// The ID of a message has the form "<event ID>/<event type>".
+	mux := runtime.NewServeMux(runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{
+		Event: func(_ context.Context, msg proto.Message) runtime.ServerSentEvent {
+			id, eventType, _ := strings.Cut(msg.(*pb.SimpleMessage).GetId(), "/")
+			return runtime.ServerSentEvent{ID: id, Type: eventType}
+		},
+	}))
+	message := func(id string) streamStep { return streamStep{msg: &pb.SimpleMessage{Id: id}} }
+
+	for _, tt := range []struct {
+		name string
+		step streamStep
+		want string
+	}{
+		{"ID and type", message("7/added"), "event: added\nid: 7\ndata: {\"result\":{\"id\":\"7/added\"}}\n\n"},
+		{"ID", message("7/"), "id: 7\ndata: {\"result\":{\"id\":\"7/\"}}\n\n"},
+		{"type", message("/added"), "event: added\ndata: {\"result\":{\"id\":\"/added\"}}\n\n"},
+		{"neither", message("/"), "data: {\"result\":{\"id\":\"/\"}}\n\n"},
+		{
+			"response_body",
+			streamStep{msg: fakeResponseBodyWrapper{&pb.SimpleMessage{Id: "7/added"}}},
+			"event: added\nid: 7\ndata: {\"result\":\"7/added\"}\n\n",
+		},
+		{
+			"line break in the ID",
+			message("7\ndata: x/added"),
+			"data: {\"error\":{\"code\":2,\"message\":\"invalid server-sent event ID \\\"7\\\\ndata: x\\\"\"}}\n\n",
+		},
+		{
+			"NUL in the ID",
+			message("7\x00/added"),
+			"data: {\"error\":{\"code\":2,\"message\":\"invalid server-sent event ID \\\"7\\\\x00\\\"\"}}\n\n",
+		},
+		{
+			"line break in the type",
+			message("7/added\rdata: x"),
+			"data: {\"error\":{\"code\":2,\"message\":\"invalid server-sent event type \\\"added\\\\rdata: x\\\"\"}}\n\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const first = "id: 1\ndata: {\"result\":{\"id\":\"1/\"}}\n\n"
+			resp := forwardStream(t, mux, &runtime.JSONPb{}, message("1/"), tt.step)
+			if diff := cmp.Diff(first+tt.want, resp.Body.String()); diff != "" {
+				t.Errorf("unexpected body (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestServerSentEventsKeepAlive(t *testing.T) {
+	const (
+		events  = "text/event-stream"
+		event   = "data: {\"result\":{\"id\":\"One\"}}\n\n"
+		comment = ": keep-alive\n\n"
+	)
+	one := &pb.SimpleMessage{Id: "One"}
+	outOfRange := status.Error(codes.OutOfRange, "too far")
+	chunk := &httpbody.HttpBody{ContentType: "text/plain", Data: []byte("chunk")}
+
+	for _, tt := range []struct {
+		name        string
+		keepAlive   time.Duration
+		steps       []streamStep
+		statusCode  int
+		contentType string
+		want        string
+	}{
+		{
+			"idle stream", 10 * time.Second,
+			[]streamStep{{msg: one}, {delay: 25 * time.Second, msg: one}, {delay: 15 * time.Second, msg: one}},
+			http.StatusOK, events, event + comment + comment + event + comment + event,
+		},
+		{
+			"busy stream", 10 * time.Second,
+			[]streamStep{{msg: one}, {delay: 9 * time.Second, msg: one}, {delay: 9 * time.Second, msg: one}},
+			http.StatusOK, events, event + event + event,
+		},
+		{
+			"before the first message", 10 * time.Second,
+			[]streamStep{{delay: 15 * time.Second, msg: one}},
+			http.StatusOK, events, comment + event,
+		},
+		{
+			"before an error", 10 * time.Second,
+			[]streamStep{{delay: 15 * time.Second, err: outOfRange}},
+			http.StatusOK, events, comment + "data: {\"error\":{\"code\":11,\"message\":\"too far\"}}\n\n",
+		},
+		{
+			"before the end of the stream", 10 * time.Second,
+			[]streamStep{{delay: 15 * time.Second, err: io.EOF}},
+			http.StatusOK, events, comment,
+		},
+		{
+			"before an HttpBody", 10 * time.Second,
+			[]streamStep{{delay: 15 * time.Second, msg: chunk}, {delay: 25 * time.Second, msg: chunk}},
+			http.StatusOK, events, comment + "chunk\nchunk\n",
+		},
+		{
+			"HttpBody", 10 * time.Second,
+			[]streamStep{{msg: chunk}, {delay: 25 * time.Second, msg: chunk}},
+			http.StatusOK, "text/plain", "chunk\nchunk\n",
+		},
+		{
+			"early error", 10 * time.Second,
+			[]streamStep{{delay: 5 * time.Second, err: outOfRange}},
+			http.StatusBadRequest, "application/json", "{\"error\":{\"code\":11,\"message\":\"too far\"}}\n",
+		},
+		{
+			"not enabled", 0,
+			[]streamStep{{msg: one}, {delay: time.Hour, msg: one}},
+			http.StatusOK, events, event + event,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mux := runtime.NewServeMux(runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{
+					KeepAlive: tt.keepAlive,
+				}))
+				resp := forwardStream(t, mux, &runtime.HTTPBodyMarshaler{Marshaler: &runtime.JSONPb{}}, tt.steps...)
+				if resp.Code != tt.statusCode {
+					t.Errorf("status = %d, want %d", resp.Code, tt.statusCode)
+				}
+				if got := resp.Header().Get("Content-Type"); got != tt.contentType {
+					t.Errorf("Content-Type = %q, want %q", got, tt.contentType)
+				}
+				if got := resp.Header().Get("Transfer-Encoding"); got != "chunked" {
+					t.Errorf("Transfer-Encoding = %q, want %q", got, "chunked")
+				}
+				if resp.Code == http.StatusOK && !resp.Flushed {
+					t.Error("the response was not flushed")
+				}
+				if diff := cmp.Diff(tt.want, resp.Body.String()); diff != "" {
+					t.Errorf("unexpected body (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}

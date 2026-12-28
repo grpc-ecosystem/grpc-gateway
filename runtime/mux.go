@@ -78,6 +78,7 @@ type ServeMux struct {
 	unescapingMode            UnescapingMode
 	writeContentLength        bool
 	disableChunkedEncoding    bool
+	serverSentEvents          *ServerSentEventsOptions
 	strictDeepWildcard        bool
 	// defaultContextTimeout overrides DefaultContextTimeout for requests
 	// handled by this mux when set; nil keeps the global fallback.
