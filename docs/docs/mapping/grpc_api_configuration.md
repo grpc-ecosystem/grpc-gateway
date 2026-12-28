@@ -14,6 +14,7 @@ gRPC-Gateway supports 2 ways of dealing with these situations:
 - [gRPC API Configuration](#grpc-api-configuration)
   - [`generate_unbound_methods`](#generate_unbound_methods)
   - [`strict_deep_wildcard`](#strict_deep_wildcard)
+  - [`reject_ambiguous_routes`](#reject_ambiguous_routes)
   - [Using an external configuration file](#using-an-external-configuration-file)
     - [Usage of gRPC API Configuration YAML files](#usage-of-grpc-api-configuration-yaml-files)
 
@@ -36,6 +37,20 @@ protoc --grpc-gateway_out=. --grpc-gateway_opt=strict_deep_wildcard=true ...
 ```
 
 The generated code requires a version of the `runtime` package that includes `runtime.NewPatternWithOptions`.
+
+## `reject_ambiguous_routes`
+
+By default, the gateway generator rejects identical HTTP annotations within a service, but overlapping patterns can still depend on registration order. For example, both `GET /api/v1/users/{user_id}` and `GET /api/v1/users/things` match `GET /api/v1/users/things`.
+
+To report such conflicts at generation time, enable the following option.
+
+```sh
+protoc --grpc-gateway_out=. --grpc-gateway_opt=reject_ambiguous_routes=true ...
+```
+
+The generator compares bindings with the same HTTP method within each service. It accounts for `strict_deep_wildcard` when checking `**`. A custom verb and a plain path can coexist because the router tries the verb first. Two custom verbs can conflict when one is a suffix of the other, as in `/{id}:a:b` and `/{name}:b`.
+
+The check does not compare different services or routes registered directly on the mux. It does not change runtime dispatch.
 
 ## Using an external configuration file
 

@@ -33,6 +33,7 @@ var (
 	allowPatchFeature          = flag.Bool("allow_patch_feature", true, "determines whether to use PATCH feature involving update masks (using google.protobuf.FieldMask).")
 	omitPackageDoc             = flag.Bool("omit_package_doc", false, "if true, no package comment will be included in the generated code")
 	strictDeepWildcard         = flag.Bool("strict_deep_wildcard", false, "if true, a deep wildcard (**) preceded by a segment must match at least one path segment, e.g. /v1/files/{path=**} no longer matches /v1/files")
+	rejectAmbiguousRoutes      = flag.Bool("reject_ambiguous_routes", false, "reject overlapping HTTP routes that depend on registration order within a service")
 	standalone                 = flag.Bool("standalone", false, "generates a standalone gateway package, which imports the target service package")
 	versionFlag                = flag.Bool("version", false, "print the current version")
 	warnOnUnboundMethods       = flag.Bool("warn_on_unbound_methods", false, "emit a warning message if an RPC method has no HttpRule annotation")
@@ -146,6 +147,7 @@ func applyFlags(reg *descriptor.Registry) error {
 
 	reg.SetOmitPackageDoc(*omitPackageDoc)
 	reg.SetStrictDeepWildcard(*strictDeepWildcard)
+	reg.SetRejectAmbiguousRoutes(*rejectAmbiguousRoutes)
 	reg.SetWarnOnUnboundMethods(*warnOnUnboundMethods)
 	reg.SetGenerateUnboundMethods(*generateUnboundMethods)
 	return reg.SetRepeatedPathParamSeparator(*repeatedPathParamSeparator)
