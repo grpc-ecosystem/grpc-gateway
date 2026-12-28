@@ -488,7 +488,7 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 					param.Default = getEnumDefaultNumber(reg, enum)
 				}
 			}
-			valueComments := enumValueProtoComments(reg, enum)
+			valueComments := enumValueComments(reg, enum, reg.GetUseGoTemplate())
 			if valueComments != "" {
 				param.Description = strings.TrimLeft(param.Description+"\n\n "+valueComments, "\n")
 			}
@@ -971,7 +971,7 @@ func renderFieldAsDefinition(f *descriptor.Field, reg *descriptor.Registry, refs
 	if err != nil {
 		return openapiSchemaObject{}, err
 	}
-	comments := fieldProtoComments(reg, f.Message, f)
+	comments := fieldDescription(reg, f)
 	if len(comments) > 0 {
 		// Use title and description from field instead of nested message if present.
 		paragraphs := strings.Split(comments, paragraphDeliminator)
@@ -1896,7 +1896,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					}
 
 					if desc == "" {
-						desc = fieldProtoComments(reg, parameter.Target.Message, parameter.Target)
+						desc = fieldDescription(reg, parameter.Target)
 					}
 					parameterString := parameter.String()
 					if reg.GetUseJSONNamesForFields() {
@@ -2068,7 +2068,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 						if schema.Title != "" {
 							desc = mergeDescription(schema)
 						} else {
-							desc = fieldProtoComments(reg, bodyField.Target.Message, bodyField.Target)
+							desc = fieldDescription(reg, bodyField.Target)
 						}
 					}
 
@@ -2176,7 +2176,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					if responseSchema.Description != "" {
 						desc = responseSchema.Description
 					} else {
-						desc = fieldProtoComments(reg, lastField.Target.Message, lastField.Target)
+						desc = fieldDescription(reg, lastField.Target)
 					}
 				}
 				isHTTPBody := isHTTPBodyResponse(meth, b)
@@ -3271,7 +3271,19 @@ func fieldProtoComments(reg *descriptor.Registry, msg *descriptor.Message, field
 	return ""
 }
 
+func fieldDescription(reg *descriptor.Registry, field *descriptor.Field) string {
+	comments := fieldProtoComments(reg, field.Message, field)
+	if comments != "" && reg.GetUseGoTemplate() {
+		return goTemplateComments(comments, field, reg)
+	}
+	return comments
+}
+
 func enumValueProtoComments(reg *descriptor.Registry, enum *descriptor.Enum) string {
+	return enumValueComments(reg, enum, false)
+}
+
+func enumValueComments(reg *descriptor.Registry, enum *descriptor.Enum, useGoTemplate bool) string {
 	protoPath := protoPathIndex(reflect.TypeOf((*descriptorpb.EnumDescriptorProto)(nil)), "Value")
 	var comments []string
 	for idx, value := range enum.GetValue() {
@@ -3286,6 +3298,9 @@ func enumValueProtoComments(reg *descriptor.Registry, enum *descriptor.Enum) str
 			name = strconv.Itoa(int(value.GetNumber()))
 		}
 		if str := protoComments(reg, enum.File, enum.Outers, "EnumType", int32(enum.Index), protoPath, int32(idx)); str != "" {
+			if useGoTemplate {
+				str = goTemplateComments(str, enum, reg)
+			}
 			comments = append(comments, name+": "+str)
 		}
 	}
