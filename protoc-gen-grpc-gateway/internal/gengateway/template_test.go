@@ -1837,7 +1837,10 @@ func TestApplyTemplateNestedRepeatedPathParam(t *testing.T) {
 
 			// The value of a repeated path parameter is a list joined by the
 			// separator, and must be split the same way as for a top-level one.
-			want := "runtime.StringSlice(val, " + tc.sep + ")"
+			// runtime.StringSlice returns an error on invalid UTF-8, so it must
+			// be checked before clearing the field or iterating over vals, using
+			// the outer err so a binding with only this path param compiles.
+			want := "var vals []string\n\t\tvals, err = runtime.StringSlice(val, " + tc.sep + ")\n\t\tif err != nil {\n\t\t\treturn nil, metadata, status.Errorf(codes.InvalidArgument, \"type mismatch, parameter: %s, error: %v\", \"inner.ids\", err)\n\t\t}"
 			if n := strings.Count(got, want); n != 2 {
 				t.Errorf("applyTemplate(...) contains %q %d times; want 2 (remote and local handler)\n%s", want, n, got)
 			}

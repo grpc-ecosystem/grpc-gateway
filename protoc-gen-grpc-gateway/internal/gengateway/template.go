@@ -489,7 +489,11 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 {{- if $param.IsNestedProto3 }}
 {{- if $param.IsRepeated }}
 	{
-		vals, _ := runtime.StringSlice(val, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }})
+		var vals []string
+		vals, err = runtime.StringSlice(val, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }})
+		if err != nil {
+			return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", {{ $param | printf "%q" }}, err)
+		}
 		{{ $param.ClearNestedExpr "protoReq" $UseOpaqueAPI }}
 		for _, v := range vals {
 			err = runtime.PopulateFieldFromPath(&protoReq, {{ $param | printf "%q" }}, v)
@@ -739,7 +743,11 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 {{- if $param.IsNestedProto3 }}
 {{- if $param.IsRepeated }}
 	{
-		vals, _ := runtime.StringSlice(val, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }})
+		var vals []string
+		vals, err = runtime.StringSlice(val, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }})
+		if err != nil {
+			return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", {{ $param | printf "%q" }}, err)
+		}
 		{{ $param.ClearNestedExpr "protoReq" $UseOpaqueAPI }}
 		for _, v := range vals {
 			err = runtime.PopulateFieldFromPath(&protoReq, {{ $param | printf "%q" }}, v)
