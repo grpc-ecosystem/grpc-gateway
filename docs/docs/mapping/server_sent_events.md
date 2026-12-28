@@ -48,7 +48,9 @@ These responses are the same as without the option:
 
 - The response of a unary method.
 - An error before the first message. It has the HTTP status for the error, and `EventSource` doesn't connect again after it.
-- A stream of [`google.api.HttpBody`](httpbody_messages.md) messages. The gRPC server can use it to write the events itself, with the content type `text/event-stream`.
+- A stream of [`google.api.HttpBody`](httpbody_messages.md) messages with another content type than `text/event-stream`, for example a file.
+
+If you have registered your own marshaler for `text/event-stream`, remove it. Its output would be put into events again.
 
 ## End of the stream
 
@@ -56,6 +58,8 @@ These responses are the same as without the option:
 
 - Call `source.close()` in the browser, for example after the last message or an error.
 - End the stream without a message when the method is called again. The gateway then responds with the status `204 No Content`, which tells `EventSource` to stop. The next section shows how the gRPC server knows what the client already has.
+
+The status can't be 204 if the gateway has already sent a comment to keep the connection open, see [Proxies](#proxies). End the stream before that.
 
 ## Event IDs and types
 
@@ -82,7 +86,12 @@ func (s *server) Logs(req *pb.LogsRequest, stream pb.Jobs_LogsServer) error {
 			last, _ = strconv.Atoi(ids[0])
 		}
 	}
-	// Send the lines after last, and return when the job is done.
+	for _, line := range s.linesAfter(req.GetJob(), last) {
+		if err := stream.Send(line); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 ```
 
@@ -90,10 +99,12 @@ If you use `runtime.WithIncomingHeaderMatcher`, your matcher has to forward `Las
 
 An event with a type is only passed to the listeners for this type, for example `source.addEventListener("added", ...)`. Errors don't have a type, so they still go to `onmessage`.
 
+The gRPC server can also write events itself, for example to set the `retry` field. It sends them in `google.api.HttpBody` messages with the content type `text/event-stream`. The gateway adds a line break to every message, so each one must consist of complete events.
+
 ## Proxies
 
 Many proxies close a connection after it was idle for a minute or so. With `KeepAlive`, the gateway sends a comment when there was no message for this long. Clients ignore it.
 
-The gateway can't respond before the gRPC server has sent its header, and a gRPC server sends it with the first message by default. If the first message can take a while, call `stream.SendHeader(nil)` at the start of the method. The response then starts with a comment, and an error after that is sent as an event.
+The gateway can't respond before the gRPC server has sent its header, and a gRPC server sends it with the first message by default. If the first message can take a while, call `stream.SendHeader(nil)` at the start of the method. The response can then start with a comment. After that it is an event stream with the status 200, so an error is sent as an event.
 
 Some proxies also buffer responses, which delays the events. For nginx, turn this off with [`proxy_buffering off`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering).
