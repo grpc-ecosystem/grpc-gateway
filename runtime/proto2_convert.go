@@ -6,7 +6,11 @@ import (
 
 // StringP returns a pointer to a string whose pointee is same as the given string value.
 func StringP(val string) (*string, error) {
-	return proto.String(val), nil
+	s, err := String(val)
+	if err != nil {
+		return nil, err
+	}
+	return proto.String(s), nil
 }
 
 // BoolP parses the given string representation of a boolean value,
