@@ -490,6 +490,7 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 {{- if $param.IsRepeated }}
 	{
 		vals, _ := runtime.StringSlice(val, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }})
+		{{ $param.ClearNestedExpr "protoReq" $UseOpaqueAPI }}
 		for _, v := range vals {
 			err = runtime.PopulateFieldFromPath(&protoReq, {{ $param | printf "%q" }}, v)
 			if err != nil {
@@ -739,6 +740,7 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 {{- if $param.IsRepeated }}
 	{
 		vals, _ := runtime.StringSlice(val, {{ $binding.Registry.GetRepeatedPathParamSeparator | printf "%c" | printf "%q" }})
+		{{ $param.ClearNestedExpr "protoReq" $UseOpaqueAPI }}
 		for _, v := range vals {
 			err = runtime.PopulateFieldFromPath(&protoReq, {{ $param | printf "%q" }}, v)
 			if err != nil {

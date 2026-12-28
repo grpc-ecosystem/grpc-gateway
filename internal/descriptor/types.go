@@ -395,6 +395,26 @@ func (p FieldPath) GetterExpr(msgExpr string) string {
 	return expr
 }
 
+// ClearNestedExpr returns a Go statement that clears the final field of a nested
+// path, so that repeated values from the URL replace the ones from the request
+// body. It reads the parent through the getters, so an unset parent message
+// stays unset.
+func (p FieldPath) ClearNestedExpr(msgExpr string, useOpaqueAPI bool) string {
+	if len(p) < 2 {
+		return ""
+	}
+
+	last := p[len(p)-1]
+	clearStmt := fmt.Sprintf("parent.%s = nil", last.AssignableExpr())
+	if useOpaqueAPI {
+		clearStmt = fmt.Sprintf("parent.Set%s(nil)", casing.Camel(last.Name))
+	}
+
+	return fmt.Sprintf(`if parent := %s; parent != nil {
+			%s
+		}`, p[:len(p)-1].GetterExpr(msgExpr), clearStmt)
+}
+
 // IsNestedProto3 indicates whether the FieldPath is a nested Proto3 path.
 func (p FieldPath) IsNestedProto3() bool {
 	if len(p) > 1 && !p[0].Target.Message.File.proto2() {

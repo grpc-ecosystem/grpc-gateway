@@ -1729,9 +1729,12 @@ func TestApplyTemplateNestedRepeatedPathParam(t *testing.T) {
 		name      string
 		separator string
 		sep       string
+		opaque    bool
+		clear     string
 	}{
-		{name: "csv", separator: "csv", sep: `","`},
-		{name: "pipes", separator: "pipes", sep: `"|"`},
+		{name: "csv", separator: "csv", sep: `","`, clear: "parent.Ids = nil"},
+		{name: "pipes", separator: "pipes", sep: `"|"`, clear: "parent.Ids = nil"},
+		{name: "opaque", separator: "csv", sep: `","`, opaque: true, clear: "parent.SetIds(nil)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			innerdesc := &descriptorpb.DescriptorProto{
@@ -1824,7 +1827,7 @@ func TestApplyTemplateNestedRepeatedPathParam(t *testing.T) {
 			if err := reg.SetRepeatedPathParamSeparator(tc.separator); err != nil {
 				t.Fatalf("reg.SetRepeatedPathParamSeparator(%q) failed with %v; want success", tc.separator, err)
 			}
-			got, err := applyTemplate(param{File: crossLinkFixture(&file), RegisterFuncSuffix: "Handler"}, reg)
+			got, err := applyTemplate(param{File: crossLinkFixture(&file), RegisterFuncSuffix: "Handler", UseOpaqueAPI: tc.opaque}, reg)
 			if err != nil {
 				t.Fatalf("applyTemplate(...) failed with %v; want success", err)
 			}
@@ -1840,6 +1843,11 @@ func TestApplyTemplateNestedRepeatedPathParam(t *testing.T) {
 			}
 			if strings.Contains(got, `runtime.PopulateFieldFromPath(&protoReq, "inner.ids", val)`) {
 				t.Errorf("applyTemplate(...) populates %q with the whole unsplit value\n%s", "inner.ids", got)
+			}
+			// The values must replace those from the request body, not be added to them.
+			want = "if parent := protoReq.GetInner(); parent != nil {\n\t\t\t" + tc.clear
+			if n := strings.Count(got, want); n != 2 {
+				t.Errorf("applyTemplate(...) contains %q %d times; want 2 (remote and local handler)\n%s", want, n, got)
 			}
 		})
 	}
