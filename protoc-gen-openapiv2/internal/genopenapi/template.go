@@ -1701,7 +1701,8 @@ func findServiceIndex(svc *descriptor.Service) int {
 //	The modified pathParts and pathParams slice.
 func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, reg *descriptor.Registry, fields []*descriptor.Field, msgs []*descriptor.Message) ([]string, []descriptor.Parameter) {
 	expandedPathParts := []string{}
-	modifiedPathParams := pathParams
+	// Clone it: the caller still needs the original path parameters.
+	modifiedPathParams := slices.Clone(pathParams)
 	for _, pathPart := range pathParts {
 		if !strings.HasPrefix(pathPart, "{") || !strings.HasSuffix(pathPart, "}") {
 			expandedPathParts = append(expandedPathParts, pathPart)
