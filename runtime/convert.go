@@ -437,10 +437,19 @@ func BytesSlice(val, sep string) ([][]byte, error) {
 	return values, nil
 }
 
+// quoteTimeParameter accepts bare values and a single pair of quotes.
+// Leave unmatched or extra quotes in the value for protojson to reject.
+func quoteTimeParameter(val string) string {
+	if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+		val = val[1 : len(val)-1]
+	}
+	return strconv.Quote(val)
+}
+
 // Timestamp converts the given RFC3339 formatted string into a timestamp.Timestamp.
 func Timestamp(val string) (*timestamppb.Timestamp, error) {
 	var r timestamppb.Timestamp
-	val = strconv.Quote(strings.Trim(val, `"`))
+	val = quoteTimeParameter(val)
 	unmarshaler := &protojson.UnmarshalOptions{}
 	if err := unmarshaler.Unmarshal([]byte(val), &r); err != nil {
 		return nil, err
@@ -451,7 +460,7 @@ func Timestamp(val string) (*timestamppb.Timestamp, error) {
 // Duration converts the given string into a timestamp.Duration.
 func Duration(val string) (*durationpb.Duration, error) {
 	var r durationpb.Duration
-	val = strconv.Quote(strings.Trim(val, `"`))
+	val = quoteTimeParameter(val)
 	unmarshaler := &protojson.UnmarshalOptions{}
 	if err := unmarshaler.Unmarshal([]byte(val), &r); err != nil {
 		return nil, err

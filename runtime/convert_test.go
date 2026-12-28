@@ -37,6 +37,21 @@ func TestConvertTimestamp(t *testing.T) {
 			wanterr: false,
 		},
 		{
+			name:    "extra quotes",
+			input:   `""2016-05-10T10:19:13Z""`,
+			wanterr: true,
+		},
+		{
+			name:    "missing opening quote",
+			input:   `2016-05-10T10:19:13Z"`,
+			wanterr: true,
+		},
+		{
+			name:    "missing closing quote",
+			input:   `"2016-05-10T10:19:13Z`,
+			wanterr: true,
+		},
+		{
 			name:    "invalid timestamp",
 			input:   `"05-10-2016T10:19:13.123Z"`,
 			output:  nil,
@@ -100,6 +115,21 @@ func TestConvertDuration(t *testing.T) {
 				Nanos:   456000000,
 			},
 			wanterr: false,
+		},
+		{
+			name:    "extra quotes",
+			input:   `""1s""`,
+			wanterr: true,
+		},
+		{
+			name:    "missing opening quote",
+			input:   `1s"`,
+			wanterr: true,
+		},
+		{
+			name:    "missing closing quote",
+			input:   `"1s`,
+			wanterr: true,
 		},
 		{
 			name:    "invalid duration",
