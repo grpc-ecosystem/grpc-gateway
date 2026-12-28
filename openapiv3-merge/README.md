@@ -80,6 +80,7 @@ The merger is strict: anything that could be a silent overwrite is rejected.
 | Templated paths | Paths that differ only in parameter names (`/v1/things/{id}`, `/v1/things/{thing.id}`) are the same path to OpenAPI → error, unless one input declares all of them. |
 | `operationId` | Must be unique across all operations in `paths` and `webhooks`. A repeated id → error. |
 | `components/*` | Unioned with sorted keys. Same name with non-identical content → error. |
+| Extensions (`x-*`) in `components` | Unioned in input order. Same key with non-identical content → error. |
 | `tags` | Deduplicated by `name`. Same name with non-identical metadata → error. |
 | `security` | First input to declare a non-empty array wins. Later inputs that declare a different non-empty array → error. |
 | Unknown top-level keys (extensions, `x-*`) | Taken from the first input. |

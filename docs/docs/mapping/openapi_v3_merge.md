@@ -93,6 +93,7 @@ openapiv3-merge $(find . -name '*.openapi.json' | sort) > api.openapi.json
 | Templated paths | Paths that differ only in parameter names, such as `/v1/things/{id}` and `/v1/things/{thing.id}`, are the same path to OpenAPI. They are an error unless one input declares all of them. |
 | `operationId` | Must be unique across all operations in `paths` and `webhooks`. A repeated id is an error. |
 | `components/*` | Unioned with sorted keys. Same name with non-identical content is an error. |
+| Extensions (`x-*`) in `components` | Unioned in input order. Same key with non-identical content is an error. |
 | `tags` | Deduplicated by `name`. Same name with non-identical metadata is an error. |
 | `security` | First input to declare a non-empty array wins. Later inputs that declare a different non-empty array are an error. |
 | Unknown top-level keys (extensions, `x-*`) | Taken from the first input. |

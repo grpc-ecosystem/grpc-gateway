@@ -27,6 +27,8 @@
 //     `webhooks`; two operations with the same id are an error.
 //   - `components/*` sub-maps are unioned with sorted-key output;
 //     same-named entries with non-identical values are an error.
+//   - Extensions (`x-*`) in `components` are unioned in input order; key
+//     collisions with non-identical values are an error.
 //   - `tags` are deduplicated by `name`; same-named entries with
 //     non-identical metadata are an error.
 //   - `security` is first-wins: the first input to declare a non-empty
@@ -119,11 +121,17 @@ type document struct {
 // MarshalJSON method so the inner Marshal call doesn't recurse.
 func (d *document) MarshalJSON() ([]byte, error) {
 	type alias document
-	body, err := json.Marshal((*alias)(d))
+	return marshalWithExtras((*alias)(d), d.extras)
+}
+
+// marshalWithExtras marshals the fields of the struct v, followed by the
+// entries of extras.
+func marshalWithExtras(v any, extras *orderedObject) ([]byte, error) {
+	body, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
-	if d.extras == nil || d.extras.len() == 0 {
+	if extras.len() == 0 {
 		return body, nil
 	}
 	// body ends with '}'. If the struct produced an empty object ("{}"),
@@ -132,7 +140,7 @@ func (d *document) MarshalJSON() ([]byte, error) {
 	needComma := !bytes.Equal(body, []byte("{"))
 	var buf bytes.Buffer
 	buf.Write(body)
-	for _, k := range d.extras.keys {
+	for _, k := range extras.keys {
 		if needComma {
 			buf.WriteByte(',')
 		}
@@ -143,7 +151,7 @@ func (d *document) MarshalJSON() ([]byte, error) {
 		}
 		buf.Write(keyJSON)
 		buf.WriteByte(':')
-		buf.Write(d.extras.vals[k])
+		buf.Write(extras.vals[k])
 	}
 	buf.WriteByte('}')
 	return buf.Bytes(), nil
@@ -162,6 +170,16 @@ type components struct {
 	Links           map[string]json.RawMessage `json:"links,omitempty"`
 	Callbacks       map[string]json.RawMessage `json:"callbacks,omitempty"`
 	PathItems       map[string]json.RawMessage `json:"pathItems,omitempty"`
+
+	// extensions holds the `x-*` keys. MarshalJSON splices them in after
+	// the fields above, preserving first-occurrence order.
+	extensions *orderedObject `json:"-"`
+}
+
+// MarshalJSON adds the extensions the way document.MarshalJSON adds extras.
+func (c *components) MarshalJSON() ([]byte, error) {
+	type alias components
+	return marshalWithExtras((*alias)(c), c.extensions)
 }
 
 func (c *components) empty() bool {
@@ -170,7 +188,7 @@ func (c *components) empty() bool {
 	}
 	return len(c.Schemas)+len(c.Responses)+len(c.Parameters)+len(c.Examples)+
 		len(c.RequestBodies)+len(c.Headers)+len(c.SecuritySchemes)+
-		len(c.Links)+len(c.Callbacks)+len(c.PathItems) == 0
+		len(c.Links)+len(c.Callbacks)+len(c.PathItems)+c.extensions.len() == 0
 }
 
 // parse decodes one input into a document, separating known top-level
@@ -182,7 +200,7 @@ func parse(in Input) (*document, error) {
 		name:       in.Name,
 		Paths:      newOrderedObject(),
 		Webhooks:   newOrderedObject(),
-		Components: &components{},
+		Components: &components{extensions: newOrderedObject()},
 		extras:     newOrderedObject(),
 	}
 	dec := json.NewDecoder(bytes.NewReader(in.Data))
@@ -233,6 +251,17 @@ func parse(in Input) (*document, error) {
 				if err := json.Unmarshal(raw, d.Components); err != nil {
 					return nil, fmt.Errorf("%s: components: %w", in.Name, err)
 				}
+				// json.Unmarshal ignores keys without a matching field, so
+				// collect the extensions separately.
+				obj, err := decodeOrderedObject(raw)
+				if err != nil {
+					return nil, fmt.Errorf("%s: components: %w", in.Name, err)
+				}
+				for _, k := range obj.keys {
+					if strings.HasPrefix(k, "x-") {
+						d.Components.extensions.set(k, obj.vals[k])
+					}
+				}
 			}
 		case "security":
 			if err := json.Unmarshal(raw, &d.Security); err != nil {
@@ -274,7 +303,7 @@ func mergeAll(docs []*document) (*document, error) {
 		Servers:      first.Servers,
 		Paths:        newOrderedObject(),
 		Webhooks:     newOrderedObject(),
-		Components:   &components{},
+		Components:   &components{extensions: newOrderedObject()},
 		ExternalDocs: first.ExternalDocs,
 		extras:       newOrderedObject(),
 	}
@@ -313,8 +342,8 @@ func mergeAll(docs []*document) (*document, error) {
 }
 
 // mergeOrdered appends entries from src into dst, rejecting key collisions
-// whose values differ canonically. The entries are path items, and the
-// operationIds of the ones added are recorded in seenOpIDs.
+// whose values differ canonically. The entries are path items or extensions,
+// and the operationIds of the path items added are recorded in seenOpIDs.
 func mergeOrdered(field string, dst, src *orderedObject, srcName string, seenOpIDs map[string]string) error {
 	for _, k := range src.keys {
 		v := src.vals[k]
@@ -426,9 +455,10 @@ var pathItemMethods = []string{"get", "put", "post", "delete", "options", "head"
 // of the same name in two packages both get "<Service>_<Method>". An id that
 // is already in seen is an error.
 func recordOperationIDs(seen map[string]string, field, key string, item json.RawMessage, srcName string) error {
-	// OpenAPI 3.1 §4.8.8 allows extensions of any type in the Paths Object.
+	// OpenAPI 3.1 §4.8.7 and §4.8.8 allow extensions of any type in the Components
+	// and Paths Objects.
 	// Webhook names, on the other hand, may start with "x-" and still name a path item.
-	if field == "paths" && strings.HasPrefix(key, "x-") {
+	if field != "webhooks" && strings.HasPrefix(key, "x-") {
 		return nil
 	}
 	var ops map[string]json.RawMessage
@@ -458,9 +488,9 @@ func recordOperationIDs(seen map[string]string, field, key string, item json.Raw
 	return nil
 }
 
-// mergeComponents unions each components/* sub-map. Same-named entries
-// across inputs must be canonically identical. The sub-maps are walked in
-// spec order so error messages are deterministic.
+// mergeComponents unions each components/* sub-map and the extensions.
+// Same-named entries across inputs must be canonically identical. The
+// sub-maps are walked in spec order so error messages are deterministic.
 func mergeComponents(dst, src *components, srcName string) error {
 	pairs := []struct {
 		name string
@@ -499,7 +529,8 @@ func mergeComponents(dst, src *components, srcName string) error {
 			(*p.dst)[k] = v
 		}
 	}
-	return nil
+	// Extensions declare no operations, so there are no operationIds to record.
+	return mergeOrdered("components", dst.extensions, src.extensions, srcName, nil)
 }
 
 // mergeTags appends tags from src to out, deduplicating by `name`. Two tag
@@ -627,9 +658,9 @@ func isJSONNull(raw json.RawMessage) bool {
 }
 
 // orderedObject is an insertion-ordered JSON object. It is used for
-// `paths`, `webhooks`, and the bucket of unrecognised top-level keys —
-// the three places where input-file order matters and encoding/json's
-// alphabetical key sort would lose information.
+// `paths`, `webhooks`, the extensions of `components`, and the bucket of
+// unrecognised top-level keys — the places where input-file order matters
+// and encoding/json's alphabetical key sort would lose information.
 type orderedObject struct {
 	keys []string
 	vals map[string]json.RawMessage
