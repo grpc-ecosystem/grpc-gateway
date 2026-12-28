@@ -456,8 +456,8 @@ func TestJSONPbUnmarshalMapDuplicateKeyNonProto(t *testing.T) {
 	}
 
 	var gotInts map[int32]string
-	if err := m.Unmarshal([]byte(`{"1":"x","01":"y"}`), &gotInts); err == nil {
-		t.Errorf("m.Unmarshal(duplicate key, map[int32]string) = %v; want error", gotInts)
+	if err := m.Unmarshal([]byte(`{"1":"x","01":"y"}`), &gotInts); err == nil || !strings.Contains(err.Error(), "duplicate map key") {
+		t.Errorf("m.Unmarshal(duplicate key, map[int32]string) = %v, %v; want duplicate map key error", gotInts, err)
 	}
 
 	var valid map[int32]string
@@ -465,6 +465,40 @@ func TestJSONPbUnmarshalMapDuplicateKeyNonProto(t *testing.T) {
 		t.Errorf("m.Unmarshal(distinct keys, map[int32]string) failed with %v; want success", err)
 	} else if len(valid) != 2 || valid[1] != "x" || valid[2] != "y" {
 		t.Errorf("m.Unmarshal(distinct keys, map[int32]string) = %v; want map[1:x 2:y]", valid)
+	}
+}
+
+func TestJSONPbUnmarshalMapIntegerKeysNonProto(t *testing.T) {
+	// The same keys as protojson accepts for a map field inside a message.
+	var m runtime.JSONPb
+	for _, spec := range []struct {
+		input string
+		want  any // a nil map means an error
+	}{
+		{`{"01":"a","+2":"b","-03":"c","-0":"d"}`, map[int32]string{1: "a", 2: "b", -3: "c", 0: "d"}},
+		{`{"01":"a","+2":"b","-03":"c","-0":"d"}`, map[int64]string{1: "a", 2: "b", -3: "c", 0: "d"}},
+		{`{"010":"a","00":"b"}`, map[uint32]string{10: "a", 0: "b"}},
+		{`{"010":"a","00":"b"}`, map[uint64]string{10: "a", 0: "b"}},
+		{`{"1e2":"a"}`, map[int32]string(nil)},
+		{`{"5.0":"a"}`, map[int64]string(nil)},
+		{`{"2147483648":"a"}`, map[int32]string(nil)},
+		{`{"1e2":"a"}`, map[uint32]string(nil)},
+		{`{"-0":"a"}`, map[uint32]string(nil)},
+		{`{"-0":"a"}`, map[uint64]string(nil)},
+	} {
+		got := reflect.New(reflect.TypeOf(spec.want))
+		err := m.Unmarshal([]byte(spec.input), got.Interface())
+		if reflect.ValueOf(spec.want).IsNil() {
+			if err == nil {
+				t.Errorf("m.Unmarshal(%s, %T) = %v; want error", spec.input, spec.want, got.Elem())
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("m.Unmarshal(%s, %T) failed with %v; want success", spec.input, spec.want, err)
+		} else if !reflect.DeepEqual(got.Elem().Interface(), spec.want) {
+			t.Errorf("m.Unmarshal(%s, %T) = %v; want %v", spec.input, spec.want, got.Elem(), spec.want)
+		}
 	}
 }
 
