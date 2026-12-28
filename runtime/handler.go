@@ -37,36 +37,29 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 	}
 
 	var wroteHeader bool
-	keepAlive := func() {
-		if !wroteHeader {
-			w.Header().Set("Content-Type", eventStreamContentType)
-			wroteHeader = true
-		}
-		// If the client is gone the context is canceled, and recv returns.
-		if _, err := io.WriteString(w, eventStreamComment); err != nil {
-			grpclog.Errorf("Failed to send keep-alive comment: %v", err)
-			return
-		}
-		if err := rc.Flush(); err != nil {
-			grpclog.Errorf("Failed to flush keep-alive comment: %v", err)
-		}
-	}
-
 	next := recv
-	// events is set if the messages are sent as server-sent events.
+	// events is set while the messages are sent as server-sent events.
 	var events *eventMarshaler
 	if mux.serverSentEvents != nil && acceptsServerSentEvents(req) {
 		events = &eventMarshaler{marshaler}
 		marshaler = events
 		if interval := mux.serverSentEvents.KeepAlive; interval > 0 {
-			next = func() (proto.Message, error) {
-				return recvWithKeepAlive(recv, interval, keepAlive)
-			}
+			k := &keepAlive{recv: recv, interval: interval, send: func() error {
+				if !wroteHeader {
+					w.Header().Set("Content-Type", eventStreamContentType)
+					wroteHeader = true
+				}
+				if _, err := w.Write([]byte(eventStreamComment)); err != nil {
+					return err
+				}
+				return rc.Flush()
+			}}
+			next = k.next
 		}
 	}
 	delimiter := streamDelimiter(marshaler)
 
-	for first := true; ; first = false {
+	for {
 		resp, err := next()
 		if errors.Is(err, io.EOF) {
 			if events != nil && !wroteHeader {
@@ -99,8 +92,8 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 		}
 
 		httpBody, isHTTPBody := body.(*httpbody.HttpBody)
-		if first && isHTTPBody && events != nil {
-			// The bytes are sent as they are. They may be events already.
+		if events != nil && !wroteHeader && isHTTPBody && !isEventStream(httpBody.GetContentType()) {
+			// This is something else, a file for example.
 			marshaler, events, next = events.Marshaler, nil, recv
 			delimiter = streamDelimiter(marshaler)
 		}

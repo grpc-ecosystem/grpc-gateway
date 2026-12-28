@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/textproto"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"google.golang.org/grpc/grpclog"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -36,18 +39,18 @@ type ServerSentEvent struct {
 // valid.
 type ServerSentEventsOptions struct {
 	// Event returns the ID and the type of the event for msg, a message from the
-	// gRPC server. It is not called for errors.
+	// gRPC server. It is not called for errors and google.api.HttpBody messages.
 	Event func(ctx context.Context, msg proto.Message) ServerSentEvent
 
 	// KeepAlive is how long a stream can be idle until the client is sent a
 	// comment, which it ignores. This prevents proxies from closing the
 	// connection. The HTML standard recommends 15 seconds or so. No comments are
-	// sent if it is 0.
+	// sent if it is 0. It must not be negative.
 	//
 	// There are no comments until the gRPC server has sent its header, which it
 	// does with the first message unless it calls SendHeader. A comment before
-	// the first message starts the response. After that, an error is sent as an
-	// event instead of an HTTP status.
+	// the first message starts the response, as an event stream with the status
+	// 200. After that, an error is an event and not an HTTP status.
 	KeepAlive time.Duration
 }
 
@@ -59,13 +62,20 @@ type ServerSentEventsOptions struct {
 // example {"result": ...} or {"error": ...}. It is encoded with the marshaler
 // for the request, which has to produce text.
 //
+// The gRPC server can also write events itself, in google.api.HttpBody messages
+// with the content type text/event-stream. Each message must consist of complete
+// events.
+//
 // Other responses don't change: the ones of unary methods, errors before the
-// first message, and streams of google.api.HttpBody messages.
+// first message, and google.api.HttpBody streams with another content type.
 //
 // EventSource connects again when a stream ends, which calls the method again.
 // The status of a stream that ends without a message is 204 No Content, which
 // tells EventSource to stop.
 func WithServerSentEvents(opts ServerSentEventsOptions) ServeMuxOption {
+	if opts.KeepAlive < 0 {
+		panic(fmt.Sprintf("runtime: invalid keep-alive interval %v; must not be negative", opts.KeepAlive))
+	}
 	return func(mux *ServeMux) {
 		mux.serverSentEvents = &opts
 	}
@@ -85,13 +95,32 @@ func (o *ServerSentEventsOptions) event(ctx context.Context, msg proto.Message) 
 func acceptsServerSentEvents(req *http.Request) bool {
 	for _, accept := range req.Header[acceptHeader] {
 		for mediaRange := range strings.SplitSeq(accept, ",") {
-			mediaType, _, _ := strings.Cut(mediaRange, ";")
+			mediaType, params, _ := strings.Cut(mediaRange, ";")
 			if strings.EqualFold(textproto.TrimString(mediaType), eventStreamContentType) {
-				return true
+				return !hasZeroWeight(params)
 			}
 		}
 	}
 	return false
+}
+
+// hasZeroWeight reports whether params, the parameters of a media range, have a
+// weight of 0. The client doesn't accept the media range then.
+func hasZeroWeight(params string) bool {
+	for param := range strings.SplitSeq(params, ";") {
+		name, value, _ := strings.Cut(param, "=")
+		if strings.EqualFold(textproto.TrimString(name), "q") {
+			weight, err := strconv.ParseFloat(textproto.TrimString(value), 64)
+			return err == nil && weight == 0
+		}
+	}
+	return false
+}
+
+// isEventStream reports whether contentType is text/event-stream.
+func isEventStream(contentType string) bool {
+	mediaType, err := parseMediaType(contentType)
+	return err == nil && mediaType == eventStreamContentType
 }
 
 // eventMarshaler marshals the messages and errors of a stream as server-sent
@@ -144,28 +173,62 @@ func (*eventMarshaler) StreamContentType(interface{}) string {
 	return eventStreamContentType
 }
 
-// recvWithKeepAlive calls recv, and keepAlive after every interval until recv
-// returns. keepAlive runs in the goroutine of the caller, so it can write to the
-// client like the caller does.
-func recvWithKeepAlive(recv func() (proto.Message, error), interval time.Duration, keepAlive func()) (proto.Message, error) {
-	var (
-		msg  proto.Message
-		err  error
-		done = make(chan struct{})
-	)
-	go func() {
-		defer close(done)
-		msg, err = recv()
-	}()
+// keepAlive calls send after every interval that the handler waits for recv.
+//
+// recv runs in the goroutine of the handler as usual, and send in the one of a
+// timer, like the delayed flushes of httputil.ReverseProxy. send only runs while
+// the handler waits, so they never write to the client at the same time.
+type keepAlive struct {
+	recv     func() (proto.Message, error)
+	send     func() error
+	interval time.Duration
 
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-done:
-			return msg, err
-		case <-ticker.C:
-			keepAlive()
-		}
+	mu       sync.Mutex // protects the fields below, and is held during send
+	timer    *time.Timer
+	waiting  bool
+	panicked any
+}
+
+// next returns what recv returns.
+func (k *keepAlive) next() (proto.Message, error) {
+	k.start()
+	defer k.stop()
+	return k.recv()
+}
+
+func (k *keepAlive) start() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.waiting = true
+	if k.timer == nil {
+		k.timer = time.AfterFunc(k.interval, k.tick)
+	} else {
+		k.timer.Reset(k.interval)
+	}
+}
+
+func (k *keepAlive) tick() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.waiting { // stop was called after the timer had fired
+		return
+	}
+	// A panic in this goroutine would end the process, so stop panics instead.
+	defer func() { k.panicked = recover() }()
+	if err := k.send(); err != nil {
+		// Sending the next message fails too, which ends the stream.
+		grpclog.Errorf("Failed to send keep-alive comment: %v", err)
+		return
+	}
+	k.timer.Reset(k.interval)
+}
+
+func (k *keepAlive) stop() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.waiting = false
+	k.timer.Stop()
+	if k.panicked != nil {
+		panic(k.panicked)
 	}
 }

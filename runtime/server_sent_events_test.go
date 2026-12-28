@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,6 +73,10 @@ func TestServerSentEvents(t *testing.T) {
 	json := &runtime.JSONPb{}
 	one := streamStep{msg: &pb.SimpleMessage{Id: "One"}}
 	two := streamStep{msg: &pb.SimpleMessage{Id: "Two"}}
+	custom := streamStep{msg: &httpbody.HttpBody{
+		ContentType: "Text/Event-Stream; charset=utf-8",
+		Data:        []byte("retry: 1000\ndata: custom\n\n"),
+	}}
 	outOfRange := streamStep{err: status.Error(codes.OutOfRange, "too far")}
 
 	for _, tt := range []struct {
@@ -109,6 +114,13 @@ func TestServerSentEvents(t *testing.T) {
 			marshaler: &pipeMarshaler{runtime.HTTPBodyMarshaler{Marshaler: json}},
 			steps:     []streamStep{one, outOfRange},
 			want:      "data: {\"result\":{\"id\":\"One\"}}\n\ndata: {\"error\":{\"code\":11,\"message\":\"too far\"}}\n\n",
+		},
+		{
+			// The delimiter after the custom event is one more blank line.
+			name:      "HttpBody with events",
+			marshaler: &pipeMarshaler{runtime.HTTPBodyMarshaler{Marshaler: json}},
+			steps:     []streamStep{custom, one, outOfRange},
+			want:      "retry: 1000\ndata: custom\n\n\ndata: {\"result\":{\"id\":\"One\"}}\n\ndata: {\"error\":{\"code\":11,\"message\":\"too far\"}}\n\n",
 		},
 		{
 			name:      "data with more than one line",
@@ -155,7 +167,7 @@ func TestServerSentEventsWithoutMessages(t *testing.T) {
 func TestServerSentEventsNotUsed(t *testing.T) {
 	json := &runtime.HTTPBodyMarshaler{Marshaler: &runtime.JSONPb{}}
 	pipe := &pipeMarshaler{*json}
-	chunk := streamStep{msg: &httpbody.HttpBody{ContentType: "text/event-stream", Data: []byte("data: 1\n\n")}}
+	chunk := streamStep{msg: &httpbody.HttpBody{ContentType: "text/csv", Data: []byte("1,2")}}
 	outOfRange := streamStep{err: status.Error(codes.OutOfRange, "too far")}
 
 	for _, tt := range []struct {
@@ -195,25 +207,28 @@ func TestServerSentEventsNotUsed(t *testing.T) {
 	}
 }
 
-// A rewriter can replace some of the messages with events of its own.
+// Event gets the message from the gRPC server, not what a rewriter makes of it.
 func TestServerSentEventsRewriter(t *testing.T) {
-	custom := &httpbody.HttpBody{ContentType: "text/event-stream", Data: []byte("retry: 1000\ndata: custom\n\n")}
 	mux := runtime.NewServeMux(
-		runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{}),
+		runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{
+			Event: func(ctx context.Context, msg proto.Message) runtime.ServerSentEvent {
+				if _, ok := runtime.ServerMetadataFromContext(ctx); !ok {
+					t.Error("Event didn't get the context of the request")
+				}
+				return runtime.ServerSentEvent{ID: msg.(*pb.SimpleMessage).GetId()}
+			},
+		}),
 		runtime.WithForwardResponseRewriter(func(_ context.Context, msg proto.Message) (any, error) {
 			if msg.(*pb.SimpleMessage).GetId() == "custom" {
-				return custom, nil
+				return &httpbody.HttpBody{ContentType: "text/event-stream", Data: []byte("data: custom\n\n")}, nil
 			}
-			return msg, nil
+			return map[string]string{"rewritten": "yes"}, nil
 		}),
 	)
-	var steps []streamStep
-	for _, id := range []string{"One", "custom", "Two"} {
-		steps = append(steps, streamStep{msg: &pb.SimpleMessage{Id: id}})
-	}
-	resp := forwardStream(t, mux, &runtime.JSONPb{}, steps...)
-	// The delimiter after the custom event is one more blank line.
-	want := "data: {\"result\":{\"id\":\"One\"}}\n\nretry: 1000\ndata: custom\n\n\ndata: {\"result\":{\"id\":\"Two\"}}\n\n"
+	message := func(id string) streamStep { return streamStep{msg: &pb.SimpleMessage{Id: id}} }
+	resp := forwardStream(t, mux, &runtime.JSONPb{}, message("custom"), message("One"), message("custom"), message("Two"))
+	want := "data: custom\n\n\nid: One\ndata: {\"result\":{\"rewritten\":\"yes\"}}\n\n" +
+		"data: custom\n\n\nid: Two\ndata: {\"result\":{\"rewritten\":\"yes\"}}\n\n"
 	if diff := cmp.Diff(want, resp.Body.String()); diff != "" {
 		t.Errorf("unexpected body (-want +got):\n%s", diff)
 	}
@@ -231,6 +246,8 @@ func TestServerSentEventsAccept(t *testing.T) {
 		{"list", []string{"application/json, text/event-stream"}, []runtime.ServeMuxOption{enabled}, true},
 		{"parameters", []string{"Text/Event-Stream ;q=0.9,*/*;q=0.1"}, []runtime.ServeMuxOption{enabled}, true},
 		{"second header", []string{"application/json", "text/event-stream"}, []runtime.ServeMuxOption{enabled}, true},
+		{"weight of 0", []string{"text/event-stream; charset=utf-8; Q=0.0 , application/json"}, []runtime.ServeMuxOption{enabled}, false},
+		{"invalid weight", []string{"text/event-stream;q=high"}, []runtime.ServeMuxOption{enabled}, true},
 		{"no header", nil, []runtime.ServeMuxOption{enabled}, false},
 		{"wildcard", []string{"*/*"}, []runtime.ServeMuxOption{enabled}, false},
 		{"other type", []string{"text/event-stream-2"}, []runtime.ServeMuxOption{enabled}, false},
@@ -264,6 +281,9 @@ func TestServerSentEventsEvent(t *testing.T) {
 		},
 	}))
 	message := func(id string) streamStep { return streamStep{msg: &pb.SimpleMessage{Id: id}} }
+	invalid := func(field, value string) string {
+		return `data: {"error":{"code":2,"message":"invalid server-sent event ` + field + ` \"` + value + `\""}}` + "\n\n"
+	}
 
 	for _, tt := range []struct {
 		name string
@@ -279,21 +299,11 @@ func TestServerSentEventsEvent(t *testing.T) {
 			streamStep{msg: fakeResponseBodyWrapper{&pb.SimpleMessage{Id: "7/added"}}},
 			"event: added\nid: 7\ndata: {\"result\":\"7/added\"}\n\n",
 		},
-		{
-			"line break in the ID",
-			message("7\ndata: x/added"),
-			"data: {\"error\":{\"code\":2,\"message\":\"invalid server-sent event ID \\\"7\\\\ndata: x\\\"\"}}\n\n",
-		},
-		{
-			"NUL in the ID",
-			message("7\x00/added"),
-			"data: {\"error\":{\"code\":2,\"message\":\"invalid server-sent event ID \\\"7\\\\x00\\\"\"}}\n\n",
-		},
-		{
-			"line break in the type",
-			message("7/added\rdata: x"),
-			"data: {\"error\":{\"code\":2,\"message\":\"invalid server-sent event type \\\"added\\\\rdata: x\\\"\"}}\n\n",
-		},
+		{"LF in the ID", message("7\ndata: x/added"), invalid("ID", `7\\ndata: x`)},
+		{"CR in the ID", message("7\rdata: x/added"), invalid("ID", `7\\rdata: x`)},
+		{"NUL in the ID", message("7\x00/added"), invalid("ID", `7\\x00`)},
+		{"LF in the type", message("7/added\ndata: x"), invalid("type", `added\\ndata: x`)},
+		{"CR in the type", message("7/added\rdata: x"), invalid("type", `added\\rdata: x`)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			const first = "id: 1\ndata: {\"result\":{\"id\":\"1/\"}}\n\n"
@@ -314,6 +324,7 @@ func TestServerSentEventsKeepAlive(t *testing.T) {
 	one := &pb.SimpleMessage{Id: "One"}
 	outOfRange := status.Error(codes.OutOfRange, "too far")
 	chunk := &httpbody.HttpBody{ContentType: "text/plain", Data: []byte("chunk")}
+	custom := &httpbody.HttpBody{ContentType: "text/event-stream", Data: []byte("data: custom\n\n")}
 
 	for _, tt := range []struct {
 		name        string
@@ -351,7 +362,12 @@ func TestServerSentEventsKeepAlive(t *testing.T) {
 		{
 			"before an HttpBody", 10 * time.Second,
 			[]streamStep{{delay: 15 * time.Second, msg: chunk}, {delay: 25 * time.Second, msg: chunk}},
-			http.StatusOK, events, comment + "chunk\nchunk\n",
+			http.StatusOK, events, comment + "chunk\n" + comment + comment + "chunk\n",
+		},
+		{
+			"HttpBody with events", 10 * time.Second,
+			[]streamStep{{msg: custom}, {delay: 15 * time.Second, msg: custom}},
+			http.StatusOK, events, "data: custom\n\n\n" + comment + "data: custom\n\n\n",
 		},
 		{
 			"HttpBody", 10 * time.Second,
@@ -393,4 +409,103 @@ func TestServerSentEventsKeepAlive(t *testing.T) {
 			})
 		})
 	}
+}
+
+// writerFunc is a ResponseWriter with its own Write.
+type writerFunc struct {
+	http.ResponseWriter
+	write func() (int, error)
+}
+
+func (w writerFunc) Write([]byte) (int, error) { return w.write() }
+
+// A handler can't use the ResponseWriter anymore when it has returned. Here the
+// stream ends at the same time as the timer for the comment fires.
+func TestServerSentEventsKeepAliveAfterTheEnd(t *testing.T) {
+	for range 500 {
+		synctest.Test(t, func(t *testing.T) {
+			var returned bool
+			w := writerFunc{httptest.NewRecorder(), func() (int, error) {
+				if returned {
+					t.Error("the comment was sent after the handler had returned")
+				}
+				return 0, nil
+			}}
+			forwardStreamWithKeepAlive(w, func() (proto.Message, error) {
+				time.Sleep(10 * time.Second)
+				return nil, io.EOF
+			})
+			returned = true
+			synctest.Wait()
+		})
+	}
+}
+
+func TestServerSentEventsKeepAliveClientGone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var writes int
+		w := writerFunc{httptest.NewRecorder(), func() (int, error) {
+			writes++
+			return 0, errors.New("broken pipe")
+		}}
+		forwardStreamWithKeepAlive(w, func() (proto.Message, error) {
+			time.Sleep(time.Hour)
+			return nil, io.EOF
+		})
+		if writes != 1 {
+			t.Errorf("got %d writes, want 1", writes)
+		}
+	})
+}
+
+// net/http only recovers from a panic in the goroutine of the handler, any
+// other ends the process.
+func TestServerSentEventsKeepAlivePanic(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		w    http.ResponseWriter
+		recv func() (proto.Message, error)
+	}{
+		{
+			name: "recv",
+			w:    httptest.NewRecorder(),
+			recv: func() (proto.Message, error) { panic(http.ErrAbortHandler) },
+		},
+		{
+			name: "Write",
+			w:    writerFunc{httptest.NewRecorder(), func() (int, error) { panic(http.ErrAbortHandler) }},
+			recv: func() (proto.Message, error) {
+				time.Sleep(time.Hour)
+				return nil, io.EOF
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				defer func() {
+					if got := recover(); got != http.ErrAbortHandler {
+						t.Errorf("recover() = %v, want %v", got, http.ErrAbortHandler)
+					}
+				}()
+				forwardStreamWithKeepAlive(tt.w, tt.recv)
+			})
+		})
+	}
+}
+
+func forwardStreamWithKeepAlive(w http.ResponseWriter, recv func() (proto.Message, error)) {
+	mux := runtime.NewServeMux(runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{KeepAlive: 10 * time.Second}))
+	ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept", "text/event-stream")
+	runtime.ForwardResponseStream(ctx, mux, &runtime.JSONPb{}, w, req, recv)
+}
+
+func TestServerSentEventsNegativeKeepAlive(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("WithServerSentEvents did not panic; want a panic")
+		}
+	}()
+	runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{KeepAlive: -1})
 }
