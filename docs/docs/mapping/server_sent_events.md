@@ -50,7 +50,7 @@ These responses are the same as without the option:
 - An error before the first message. It has the HTTP status for the error, and `EventSource` doesn't connect again after it.
 - A stream of [`google.api.HttpBody`](httpbody_messages.md) messages with another content type than `text/event-stream`, for example a file.
 
-If you have registered your own marshaler for `text/event-stream`, remove it. Its output would be put into events again.
+The JSON comes from the marshaler for the request. If your default marshaler doesn't produce text, register one that does for `text/event-stream`. Don't register one that writes events itself, because its output is put into events again.
 
 ## End of the stream
 
@@ -86,7 +86,8 @@ func (s *server) Logs(req *pb.LogsRequest, stream pb.Jobs_LogsServer) error {
 			last, _ = strconv.Atoi(ids[0])
 		}
 	}
-	for _, line := range s.linesAfter(req.GetJob(), last) {
+	// linesAfter waits for new lines until the job is done.
+	for line := range s.linesAfter(stream.Context(), req.GetJob(), last) {
 		if err := stream.Send(line); err != nil {
 			return err
 		}
@@ -105,6 +106,6 @@ The gRPC server can also write events itself, for example to set the `retry` fie
 
 Many proxies close a connection after it was idle for a minute or so. With `KeepAlive`, the gateway sends a comment when there was no message for this long. Clients ignore it.
 
-The gateway can't respond before the gRPC server has sent its header, and a gRPC server sends it with the first message by default. If the first message can take a while, call `stream.SendHeader(nil)` at the start of the method. The response can then start with a comment. After that it is an event stream with the status 200, so an error is sent as an event.
+The gateway can't respond before the gRPC server has sent its header, and a gRPC server sends it with the first message by default. If the first message can take a while, call `stream.SendHeader(nil)` at the start of the method. The response can then start with a comment. After that it stays an event stream with the status 200, also for an error or a file.
 
 Some proxies also buffer responses, which delays the events. For nginx, turn this off with [`proxy_buffering off`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering).

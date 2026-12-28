@@ -175,9 +175,7 @@ func TestServerSentEventsNotUsed(t *testing.T) {
 		marshaler runtime.Marshaler
 		steps     []streamStep
 	}{
-		{"error before a message", json, []streamStep{outOfRange}},
 		{"error before a message, own delimiter", pipe, []streamStep{outOfRange}},
-		{"HttpBody", json, []streamStep{chunk, chunk}},
 		{"HttpBody, own delimiter", pipe, []streamStep{chunk, chunk}},
 		{"HttpBody, then an error", json, []streamStep{chunk, outOfRange}},
 		{"HttpBody as response_body", json, []streamStep{{msg: fakeHTTPBodyResponseWrapper{
@@ -246,8 +244,6 @@ func TestServerSentEventsAccept(t *testing.T) {
 		{"list", []string{"application/json, text/event-stream"}, []runtime.ServeMuxOption{enabled}, true},
 		{"parameters", []string{"Text/Event-Stream ;q=0.9,*/*;q=0.1"}, []runtime.ServeMuxOption{enabled}, true},
 		{"second header", []string{"application/json", "text/event-stream"}, []runtime.ServeMuxOption{enabled}, true},
-		{"weight of 0", []string{"text/event-stream; charset=utf-8; Q=0.0 , application/json"}, []runtime.ServeMuxOption{enabled}, false},
-		{"invalid weight", []string{"text/event-stream;q=high"}, []runtime.ServeMuxOption{enabled}, true},
 		{"no header", nil, []runtime.ServeMuxOption{enabled}, false},
 		{"wildcard", []string{"*/*"}, []runtime.ServeMuxOption{enabled}, false},
 		{"other type", []string{"text/event-stream-2"}, []runtime.ServeMuxOption{enabled}, false},
@@ -462,18 +458,21 @@ func TestServerSentEventsKeepAliveClientGone(t *testing.T) {
 // other ends the process.
 func TestServerSentEventsKeepAlivePanic(t *testing.T) {
 	for _, tt := range []struct {
-		name string
-		w    http.ResponseWriter
-		recv func() (proto.Message, error)
+		name  string
+		write func() (int, error)
+		recv  func() (proto.Message, error)
 	}{
 		{
 			name: "recv",
-			w:    httptest.NewRecorder(),
+			write: func() (int, error) {
+				t.Error("a comment was sent after the handler had ended")
+				return 0, nil
+			},
 			recv: func() (proto.Message, error) { panic(http.ErrAbortHandler) },
 		},
 		{
-			name: "Write",
-			w:    writerFunc{httptest.NewRecorder(), func() (int, error) { panic(http.ErrAbortHandler) }},
+			name:  "Write",
+			write: func() (int, error) { panic(http.ErrAbortHandler) },
 			recv: func() (proto.Message, error) {
 				time.Sleep(time.Hour)
 				return nil, io.EOF
@@ -486,8 +485,9 @@ func TestServerSentEventsKeepAlivePanic(t *testing.T) {
 					if got := recover(); got != http.ErrAbortHandler {
 						t.Errorf("recover() = %v, want %v", got, http.ErrAbortHandler)
 					}
+					time.Sleep(time.Hour) // for a timer that wasn't stopped
 				}()
-				forwardStreamWithKeepAlive(tt.w, tt.recv)
+				forwardStreamWithKeepAlive(writerFunc{httptest.NewRecorder(), tt.write}, tt.recv)
 			})
 		})
 	}

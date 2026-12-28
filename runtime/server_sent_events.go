@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/textproto"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,7 +49,7 @@ type ServerSentEventsOptions struct {
 	// There are no comments until the gRPC server has sent its header, which it
 	// does with the first message unless it calls SendHeader. A comment before
 	// the first message starts the response, as an event stream with the status
-	// 200. After that, an error is an event and not an HTTP status.
+	// 200. That can't change afterwards, so an error is an event then.
 	KeepAlive time.Duration
 }
 
@@ -83,7 +82,7 @@ func WithServerSentEvents(opts ServerSentEventsOptions) ServeMuxOption {
 
 // event returns the ID and the type of the event for msg.
 func (o *ServerSentEventsOptions) event(ctx context.Context, msg proto.Message) ServerSentEvent {
-	if o.Event == nil || msg == nil {
+	if o.Event == nil {
 		return ServerSentEvent{}
 	}
 	// With response_body, msg is a generated type that wraps the message.
@@ -95,23 +94,10 @@ func (o *ServerSentEventsOptions) event(ctx context.Context, msg proto.Message) 
 func acceptsServerSentEvents(req *http.Request) bool {
 	for _, accept := range req.Header[acceptHeader] {
 		for mediaRange := range strings.SplitSeq(accept, ",") {
-			mediaType, params, _ := strings.Cut(mediaRange, ";")
+			mediaType, _, _ := strings.Cut(mediaRange, ";")
 			if strings.EqualFold(textproto.TrimString(mediaType), eventStreamContentType) {
-				return !hasZeroWeight(params)
+				return true
 			}
-		}
-	}
-	return false
-}
-
-// hasZeroWeight reports whether params, the parameters of a media range, have a
-// weight of 0. The client doesn't accept the media range then.
-func hasZeroWeight(params string) bool {
-	for param := range strings.SplitSeq(params, ";") {
-		name, value, _ := strings.Cut(param, "=")
-		if strings.EqualFold(textproto.TrimString(name), "q") {
-			weight, err := strconv.ParseFloat(textproto.TrimString(value), 64)
-			return err == nil && weight == 0
 		}
 	}
 	return false
