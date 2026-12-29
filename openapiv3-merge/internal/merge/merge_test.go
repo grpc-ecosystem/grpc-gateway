@@ -493,6 +493,66 @@ func TestMerge_ComponentCollisionKeyOrderInsensitive(t *testing.T) {
 	}
 }
 
+func TestMerge_ComponentsExtensions(t *testing.T) {
+	// Components can contain arbitrary x-* values alongside the sub-maps.
+	for _, tc := range []struct {
+		name, a, b, want, wantErr string
+	}{
+		{
+			name: "unioned in input order",
+			a:    `{ "x-stage": "beta", "schemas": { "pkg.A": { "type": "object" } }, "x-owner": "team-a" }`,
+			b:    `{ "x-stage": "beta", "x-limits": { "rps": 10 }, "schemas": { "pkg.B": { "type": "object" } } }`,
+			want: `{"schemas":{"pkg.A":{"type":"object"},"pkg.B":{"type":"object"}},"x-stage":"beta","x-owner":"team-a","x-limits":{"rps":10}}`,
+		},
+		{
+			name: "nothing but an extension",
+			a:    `{}`,
+			b:    `{ "x-stage": "beta" }`,
+			want: `{"x-stage":"beta"}`,
+		},
+		{
+			name:    "conflict",
+			a:       `{ "x-stage": "beta" }`,
+			b:       `{ "x-stage": "stable" }`,
+			wantErr: `components."x-stage": b.json redefines an entry with a different value`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := func(components string) []byte {
+				return []byte(`{
+  "openapi": "3.1.0",
+  "info": { "title": "t", "version": "1.0.0" },
+  "components": ` + components + `
+}`)
+			}
+			out, err := Merge([]Input{
+				{Name: "a.json", Data: doc(tc.a)},
+				{Name: "b.json", Data: doc(tc.b)},
+			})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("error should mention %s; got: %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Merge: %v", err)
+			}
+			var got struct{ Components json.RawMessage }
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatal(err)
+			}
+			var components bytes.Buffer
+			if err := json.Compact(&components, got.Components); err != nil {
+				t.Fatalf("components: %v\n%s", err, out)
+			}
+			if components.String() != tc.want {
+				t.Errorf("components:\n got: %s\nwant: %s", components.String(), tc.want)
+			}
+		})
+	}
+}
+
 func TestMerge_TagDedup(t *testing.T) {
 	a := `{
   "openapi": "3.1.0",
