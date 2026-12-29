@@ -468,6 +468,7 @@ func TestParameterConvertFuncExprPresence(t *testing.T) {
 		syntax         string
 		typ            descriptorpb.FieldDescriptorProto_Type
 		proto3Optional bool
+		oneof          bool
 		want           string
 	}{
 		{name: "proto2 enum", syntax: "proto2", typ: descriptorpb.FieldDescriptorProto_TYPE_ENUM, want: "runtime.Enum"},
@@ -475,6 +476,8 @@ func TestParameterConvertFuncExprPresence(t *testing.T) {
 		{name: "proto3 optional enum", syntax: "proto3", typ: descriptorpb.FieldDescriptorProto_TYPE_ENUM, proto3Optional: true, want: "runtime.Enum"},
 		{name: "proto3 optional bytes", syntax: "proto3", typ: descriptorpb.FieldDescriptorProto_TYPE_BYTES, proto3Optional: true, want: "runtime.Bytes"},
 		{name: "proto3 optional string", syntax: "proto3", typ: descriptorpb.FieldDescriptorProto_TYPE_STRING, proto3Optional: true, want: "runtime.StringP"},
+		{name: "proto2 oneof string", syntax: "proto2", typ: descriptorpb.FieldDescriptorProto_TYPE_STRING, oneof: true, want: "runtime.String"},
+		{name: "proto2 oneof int64", syntax: "proto2", typ: descriptorpb.FieldDescriptorProto_TYPE_INT64, oneof: true, want: "runtime.Int64"},
 	} {
 		t.Run(spec.name, func(t *testing.T) {
 			file := &File{FileDescriptorProto: &descriptorpb.FileDescriptorProto{Syntax: proto.String(spec.syntax)}}
@@ -487,6 +490,9 @@ func TestParameterConvertFuncExprPresence(t *testing.T) {
 					Type:           spec.typ.Enum(),
 					Proto3Optional: proto.Bool(spec.proto3Optional),
 				},
+			}
+			if spec.oneof {
+				field.OneofIndex = proto.Int32(0)
 			}
 			param := Parameter{
 				FieldPath: FieldPath{{Name: "value", Target: field}},
