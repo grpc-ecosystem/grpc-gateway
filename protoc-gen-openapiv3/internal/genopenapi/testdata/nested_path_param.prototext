@@ -1,7 +1,26 @@
 file_to_generate: "entity/v1/entity.proto"
 proto_file: {
+  name: "google/protobuf/wrappers.proto"
+  package: "google.protobuf"
+  message_type: {
+    name: "StringValue"
+    field: {
+      name: "value"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "value"
+    }
+  }
+  options: {
+    go_package: "google.golang.org/protobuf/types/known/wrapperspb"
+  }
+  syntax: "proto3"
+}
+proto_file: {
   name: "entity/v1/entity.proto"
   package: "entity.v1"
+  dependency: "google/protobuf/wrappers.proto"
   message_type: {
     name: "EntityId"
     field: {
@@ -54,6 +73,14 @@ proto_file: {
       type: TYPE_STRING
       json_name: "view"
     }
+    field: {
+      name: "owner"
+      number: 4
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.StringValue"
+      json_name: "owner"
+    }
   }
   service: {
     name: "EntityService"
@@ -63,7 +90,7 @@ proto_file: {
       output_type: ".entity.v1.Entity"
       options: {
         [google.api.http]: {
-          get: "/v1/entities/{id.value}"
+          get: "/v1/owners/{owner.value}/bikes/{id.value}"
         }
       }
     }
