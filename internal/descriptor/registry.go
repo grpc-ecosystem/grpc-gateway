@@ -7,6 +7,7 @@ import (
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/codegenerator"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/descriptor/openapiconfig"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/httprule"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -154,6 +155,7 @@ type Registry struct {
 
 	// annotationMap is used to check for duplicate HTTP annotations
 	annotationMap map[annotationIdentifier]struct{}
+	routes        map[annotationIdentifier][]routePattern
 
 	// disableServiceTags disables the generation of service tags.
 	// This is useful if you do not want to expose the names of your backend grpc services.
@@ -972,13 +974,153 @@ func (r *Registry) FieldName(f *Field) string {
 	return f.GetName()
 }
 
+// SetRejectAmbiguousRoutes enables generation-time checks for routes whose
+// dispatch depends on registration order. Configure it before loading routes.
+func (r *Registry) SetRejectAmbiguousRoutes(reject bool) {
+	if reject {
+		r.routes = make(map[annotationIdentifier][]routePattern)
+	} else {
+		r.routes = nil
+	}
+}
+
 func (r *Registry) CheckDuplicateAnnotation(httpMethod string, httpTemplate string, svc *Service) error {
 	a := annotationIdentifier{method: httpMethod, pathTemplate: httpTemplate, service: svc}
 	if _, ok := r.annotationMap[a]; ok {
 		return fmt.Errorf("duplicate annotation: method=%s, template=%s", httpMethod, httpTemplate)
 	}
+	if r.routes != nil {
+		p, err := parseRoutePattern(httpTemplate)
+		if err != nil {
+			return err
+		}
+		group := annotationIdentifier{method: httpMethod, service: svc}
+		for _, prev := range r.routes[group] {
+			if prev.overlaps(p, r.strictDeepWildcard) {
+				return fmt.Errorf("ambiguous HTTP annotations: method=%s, templates=%s and %s", httpMethod, prev.template, httpTemplate)
+			}
+		}
+		r.routes[group] = append(r.routes[group], p)
+	}
 	r.annotationMap[a] = struct{}{}
 	return nil
+}
+
+// A pattern consists of fixed-width segments before and after an optional **.
+type routePattern struct {
+	template, verb string
+	prefix, suffix []string
+	deep           bool
+}
+
+func parseRoutePattern(tmpl string) (routePattern, error) {
+	segments, verb, err := httprule.SplitTemplate(tmpl)
+	if err != nil {
+		return routePattern{}, err
+	}
+	p := routePattern{template: tmpl, verb: verb}
+	for _, segment := range segments {
+		// A capture like {name=users/*} consumes two segments.
+		for _, part := range strings.Split(segment.Value, "/") {
+			switch {
+			case part == "**":
+				if p.deep {
+					return routePattern{}, fmt.Errorf("multiple deep wildcards in %s", tmpl)
+				}
+				p.deep = true
+			case p.deep:
+				p.suffix = append(p.suffix, part)
+			default:
+				p.prefix = append(p.prefix, part)
+			}
+		}
+	}
+	if len(segments) == 0 {
+		p.prefix = []string{""} // The mux splits "/" into one empty component.
+	}
+	return p, nil
+}
+
+func (p routePattern) segment(i, n int) string {
+	if i < len(p.prefix) {
+		return p.prefix[i]
+	}
+	if j := i - (n - len(p.suffix)); j >= 0 {
+		return p.suffix[j]
+	}
+	return "*"
+}
+
+func (p routePattern) overlaps(q routePattern, strict bool) bool {
+	// The mux tries custom verbs before plain paths, regardless of order.
+	if (p.verb == "") != (q.verb == "") {
+		return false
+	}
+	if !p.deep && q.deep {
+		return q.overlaps(p, strict)
+	}
+	n := len(q.prefix)
+	switch {
+	case q.deep:
+		// Check short paths too: when ** matches zero components, a
+		// custom verb can attach to the last literal of the prefix.
+		// Longer paths only add unconstrained components between the
+		// two prefixes and suffixes.
+		limit := max(len(p.prefix), len(q.prefix)) + max(len(p.suffix), len(q.suffix)) + 1
+		for n := max(p.minLength(strict), q.minLength(strict)); n <= limit; n++ {
+			if p.overlapsAt(q, n) {
+				return true
+			}
+		}
+		return false
+	case p.deep:
+		if n < p.minLength(strict) {
+			return false
+		}
+	case n != len(p.prefix):
+		return false
+	}
+	return p.overlapsAt(q, n)
+}
+
+func (p routePattern) minLength(strict bool) int {
+	n := len(p.prefix) + len(p.suffix)
+	if strict && len(p.prefix) > 0 {
+		n++
+	}
+	return max(1, n)
+}
+
+func (p routePattern) overlapsAt(q routePattern, n int) bool {
+	for i := 0; i < n; i++ {
+		a, b := p.segment(i, n), q.segment(i, n)
+		if i == n-1 && p.verb != "" {
+			return overlapVerb(a, p.verb, b, q.verb)
+		}
+		if a != "*" && b != "*" && a != b {
+			return false
+		}
+	}
+	return true
+}
+
+// A custom verb is a suffix of the last nonempty segment. For example,
+// {id}:a:b and {name}:b both match "item:a:b".
+func overlapVerb(a, av, b, bv string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == "*" && b == "*" {
+		return strings.HasSuffix(":"+av, ":"+bv) || strings.HasSuffix(":"+bv, ":"+av)
+	}
+	if b == "*" {
+		return overlapVerb(b, bv, a, av)
+	}
+	if a == "*" {
+		base, ok := strings.CutSuffix(b+":"+bv, ":"+av)
+		return ok && base != ""
+	}
+	return a+":"+av == b+":"+bv
 }
 
 // SetDisableServiceTags sets disableServiceTags

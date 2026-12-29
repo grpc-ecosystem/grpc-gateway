@@ -1,6 +1,7 @@
 package descriptor
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/descriptor/openapiconfig"
@@ -796,6 +797,84 @@ func TestCheckDuplicateAnnotation(t *testing.T) {
 	}
 	if err := reg.CheckDuplicateAnnotation("GET", "/v1/books", svc); err == nil {
 		t.Errorf("reg.CheckDuplicateAnnotation(GET, /v1/books) a second time succeeded; want a duplicate annotation error")
+	}
+}
+
+func TestCheckDuplicateAnnotationOverlaps(t *testing.T) {
+	for _, test := range []struct {
+		first, second string
+		overlap       bool
+	}{
+		{"/api/v1/users/{user_id}", "/api/v1/users/things", true},
+		{"/users/{id}", "/users/{name}", true},
+		{"/users/{id}", "/{name=users/*}", true},
+		{"/{user}/repos/main", "/alice/repos/{repo}", true},
+		{"/users/{id}", "/books/{name}", false},
+		{"/users/{id}", "/users/{id}/logs", false},
+		{"/", "/{id}", true},
+		{"/", "/users", false},
+		{"/users/{id}", "/users/{name=**}", true},
+		{"/users/{id}/logs", "/{name=**}/logs", true},
+		{"/users/{id}/logs", "/{name=**}/files", false},
+		{"/users/{id=**}/logs", "/{name=**}/files", false},
+		{"/users/{id=**}", "/{name=**}/logs", true},
+		{"/users/{id}", "/users/{name}:get", false},
+		{"/users/{id}:get", "/users/{name}:list", false},
+		{"/v1/{id}:a:b", "/v1/{name}:b", true},
+		{"/v1/{id}:a:b", "/v1/item:b", false},
+		{"/v1/users/{id=**}:a:b", "/v1/users:a/{name=**}:b", true},
+	} {
+		for _, pair := range [][2]string{{test.first, test.second}, {test.second, test.first}} {
+			reg := NewRegistry()
+			reg.SetRejectAmbiguousRoutes(true)
+			svc := &Service{}
+			if err := reg.CheckDuplicateAnnotation("GET", pair[0], svc); err != nil {
+				t.Fatal(err)
+			}
+			err := reg.CheckDuplicateAnnotation("GET", pair[1], svc)
+			if test.overlap {
+				if err == nil || !strings.Contains(err.Error(), pair[0]) || !strings.Contains(err.Error(), pair[1]) {
+					t.Errorf("expected an error naming %q and %q, got %v", pair[0], pair[1], err)
+				}
+			} else if err != nil {
+				t.Errorf("unexpected conflict: %v", err)
+			}
+		}
+	}
+}
+
+func TestCheckDuplicateAnnotationScope(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		reg := NewRegistry()
+		reg.SetRejectAmbiguousRoutes(true)
+		reg.SetStrictDeepWildcard(strict)
+		svc := &Service{}
+		if err := reg.CheckDuplicateAnnotation("GET", "/v1/users/{id=**}:a:b", svc); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.CheckDuplicateAnnotation("GET", "/v1/users:a/{name=**}:b", svc); (err != nil) == strict {
+			t.Errorf("strict=%t: unexpected custom verb overlap: %v", strict, err)
+		}
+		if err := reg.CheckDuplicateAnnotation("GET", "/files", svc); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.CheckDuplicateAnnotation("POST", "/{id}", svc); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.CheckDuplicateAnnotation("GET", "/{id}", &Service{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.CheckDuplicateAnnotation("GET", "/files/{path=**}", svc); (err != nil) == strict {
+			t.Errorf("strict=%t: unexpected overlap result: %v", strict, err)
+		}
+	}
+
+	reg := NewRegistry()
+	svc := &Service{}
+	for _, path := range []string{"/users/{id}", "/users/things"} {
+		if err := reg.CheckDuplicateAnnotation("GET", path, svc); err != nil {
+			t.Errorf("overlap check should be opt-in: %v", err)
+		}
 	}
 }
 
