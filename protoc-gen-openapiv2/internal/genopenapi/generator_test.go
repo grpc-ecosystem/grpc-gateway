@@ -433,10 +433,7 @@ func TestGenerateCommentsAfterEmptyService(t *testing.T) {
 	}
 }
 
-func TestGenerateIgnoreComments(t *testing.T) {
-	t.Parallel()
-
-	const in = `
+const commentsRequest = `
 	file_to_generate: "library.proto"
 	proto_file: {
 		name: "library.proto"
@@ -498,8 +495,11 @@ func TestGenerateIgnoreComments(t *testing.T) {
 		}
 	}`
 
+func TestGenerateIgnoreComments(t *testing.T) {
+	t.Parallel()
+
 	var req pluginpb.CodeGeneratorRequest
-	if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+	if err := prototext.Unmarshal([]byte(commentsRequest), &req); err != nil {
 		t.Fatalf("failed to unmarshal request: %s", err)
 	}
 
@@ -539,6 +539,57 @@ func TestGenerateIgnoreComments(t *testing.T) {
 		if !strings.Contains(withoutComments, want) {
 			t.Errorf("missing annotation %s with ignore_comments enabled", want)
 		}
+	}
+}
+
+func TestGenerateGoTemplates(t *testing.T) {
+	t.Parallel()
+
+	in := strings.ReplaceAll(commentsRequest, " comment.", " of {{.GetName}}.")
+	var req pluginpb.CodeGeneratorRequest
+	if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+		t.Fatalf("failed to unmarshal request: %s", err)
+	}
+
+	generate := func(useGoTemplate bool) string {
+		reg := descriptor.NewRegistry()
+		reg.SetUseGoTemplate(useGoTemplate)
+		if err := reg.Load(&req); err != nil {
+			t.Fatalf("failed to load request: %s", err)
+		}
+		f, err := reg.LookupFile("library.proto")
+		if err != nil {
+			t.Fatalf("failed to lookup file: %s", err)
+		}
+		resp, err := genopenapi.New(reg, genopenapi.FormatJSON).Generate([]*descriptor.File{f})
+		if err != nil {
+			t.Fatalf("failed to generate targets: %s", err)
+		}
+		if len(resp) != 1 {
+			t.Fatalf("expected 1 response file, got %d", len(resp))
+		}
+		return resp[0].GetContent()
+	}
+	rendered, raw := generate(true), generate(false)
+
+	for place, name := range map[string]string{
+		"Path parameter":  "id",
+		"Query parameter": "GetBookRequest",
+		"Response body":   "book",
+		"Body field":      "book",
+		"Property":        "author",
+		"Enum value":      "Format",
+		"Method":          "GetBook",
+	} {
+		t.Run(place, func(t *testing.T) {
+			want := strings.Count(raw, place+" of {{.GetName}}.")
+			if want == 0 {
+				t.Fatal("missing comment with default options")
+			}
+			if got := strings.Count(rendered, place+" of "+name+"."); got != want {
+				t.Errorf("found %d rendered comments with use_go_templates enabled, want %d", got, want)
+			}
+		})
 	}
 }
 
