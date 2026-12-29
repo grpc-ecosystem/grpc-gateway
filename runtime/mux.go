@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -550,6 +551,19 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	lastPathComponent := pathComponents[len(pathComponents)-1]
 
+	// MatchAndEscape never mutates or keeps its input, so all patterns share
+	// pathComponents, and all patterns whose verb the path ends with share one
+	// copy without the verb. A copy per pattern would multiply the cost of a
+	// long path by the number of registered patterns.
+	var verbComponents []string
+	splitVerb := func(idx int) (comps []string, verb string) {
+		if verbComponents == nil {
+			verbComponents = slices.Clone(pathComponents)
+		}
+		verbComponents[len(verbComponents)-1] = lastPathComponent[:idx]
+		return verbComponents, lastPathComponent[idx+1:]
+	}
+
 	for _, h := range s.handlers[r.Method] {
 		// If the pattern has a verb, explicitly look for a suffix in the last
 		// component that matches a colon plus the verb. This allows us to
@@ -574,15 +588,9 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		// Only copy the components when the verb has to be split off the last
-		// one. MatchAndEscape never mutates its input, so sharing the slice
-		// across handlers is safe, and copying it per handler otherwise costs
-		// len(pathComponents) allocations for every registered pattern.
 		comps := pathComponents
 		if idx > 0 {
-			comps = make([]string, len(pathComponents))
-			copy(comps, pathComponents)
-			comps[len(comps)-1], verb = lastPathComponent[:idx], lastPathComponent[idx+1:]
+			comps, verb = splitVerb(idx)
 		}
 
 		pathParams, err := h.pat.matchAndEscape(comps, verb, unescapingMode, s.strictDeepWildcard)
@@ -644,9 +652,7 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 			comps := pathComponents
 			if idx > 0 {
-				comps = make([]string, len(pathComponents))
-				copy(comps, pathComponents)
-				comps[len(comps)-1], verb = lastPathComponent[:idx], lastPathComponent[idx+1:]
+				comps, verb = splitVerb(idx)
 			}
 
 			pathParams, err := h.pat.matchAndEscape(comps, verb, unescapingMode, s.strictDeepWildcard)
