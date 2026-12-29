@@ -1482,6 +1482,55 @@ func TestGenerate_NestedPathParam(t *testing.T) {
 	}
 }
 
+// TestGenerate_RecursivePathParam checks that a path parameter nested in a
+// message that contains itself ({parent.id}) doesn't also remove the field of
+// the same name from the request itself.
+func TestGenerate_RecursivePathParam(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/recursive_path_param.prototext")
+	got := runGenerator(t, req)
+
+	type operation struct {
+		Parameters []struct {
+			Name string
+			In   string
+		}
+		RequestBody struct {
+			Content map[string]struct {
+				Schema struct {
+					Properties map[string]any
+				}
+			}
+		}
+	}
+	var doc struct {
+		Paths map[string]struct {
+			Get  operation
+			Post operation
+		}
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+	item := doc.Paths["/v1/categories/{parent.id}/children"]
+
+	var gotParams []string
+	for _, p := range item.Get.Parameters {
+		gotParams = append(gotParams, p.In+":"+p.Name)
+	}
+	wantParams := []string{"path:parent.id", "query:id", "query:title", "query:parent.title"}
+	if diff := cmp.Diff(wantParams, gotParams); diff != "" {
+		t.Errorf("parameters mismatch (-want +got):\n%s", diff)
+	}
+
+	schema := item.Post.RequestBody.Content["application/json"].Schema
+	gotProps := slices.Sorted(maps.Keys(schema.Properties))
+	if diff := cmp.Diff([]string{"id", "parent", "title"}, gotProps); diff != "" {
+		t.Errorf("body properties mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // TestGenerate_EquivalentPaths checks that bindings whose URL templates
 // differ only in parameter names share one path item. OpenAPI treats
 // /v1/things/{id} and /v1/things/{thing.id} as the same path, so emitting
