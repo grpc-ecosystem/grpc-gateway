@@ -2967,6 +2967,80 @@ func TestGenerate_ParameterAnnotations(t *testing.T) {
 	}
 }
 
+// TestGenerate_BodyFieldAnnotations checks that an openapiv3_field annotation
+// also applies when the field is a whole request or response body. The
+// description goes on the body and the other keywords on its schema.
+func TestGenerate_BodyFieldAnnotations(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/body_annotations.prototext")
+	got := runGenerator(t, req)
+
+	var doc struct {
+		Paths map[string]struct {
+			Put struct {
+				RequestBody any            `json:"requestBody"`
+				Responses   map[string]any `json:"responses"`
+			} `json:"put"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, string(got))
+	}
+	for _, tc := range []struct {
+		path         string
+		wantRequest  string
+		wantResponse string
+	}{
+		{
+			path:         "/v1/name",
+			wantRequest:  `{"description":"New name.","content":{"application/json":{"schema":{"type":"string","pattern":"^[a-z]+$","maxLength":63}}},"required":true}`,
+			wantResponse: `{"description":"Books left.","content":{"application/json":{"schema":{"type":"integer","format":"int32","minimum":0}}}}`,
+		},
+		{
+			path:         "/v1/tags",
+			wantRequest:  `{"content":{"application/json":{"schema":{"type":"array","title":"Tags","items":{"type":"string","maxLength":20},"maxItems":3}}},"required":true}`,
+			wantResponse: `{"description":"The cover image.","content":{"*/*":{}}}`,
+		},
+		{
+			path:         "/v1/book",
+			wantRequest:  `{"description":"The new book.","content":{"application/json":{"schema":{"title":"Book","allOf":[{"$ref":"#/components/schemas/body.v1.Book"}]}}},"required":true}`,
+			wantResponse: `{"description":"Books left. (streaming responses)","content":{"application/json":{"schema":{"type":"object","title":"Stream result of body.v1.Response","properties":{"result":{"type":"integer","format":"int32","minimum":0},"error":{"$ref":"#/components/schemas/google.rpc.Status"}}}}}}`,
+		},
+		{
+			path:        "/v1/described",
+			wantRequest: `{"description":"Only described.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/body.v1.Book"}}},"required":true}`,
+		},
+		{
+			path:        "/v1/commented",
+			wantRequest: `{"description":"From the comment.","content":{"application/json":{"schema":{"type":"string"}}},"required":true}`,
+		},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			op := doc.Paths[tc.path].Put
+			for _, part := range []struct {
+				name string
+				got  any
+				want string
+			}{
+				{"request body", op.RequestBody, tc.wantRequest},
+				{"response", op.Responses["200"], tc.wantResponse},
+			} {
+				if part.want == "" {
+					continue
+				}
+				var want any
+				if err := json.Unmarshal([]byte(part.want), &want); err != nil {
+					t.Fatal(err)
+				}
+				if diff := cmp.Diff(want, part.got); diff != "" {
+					t.Errorf("%s (-want +got):\n%s", part.name, diff)
+				}
+			}
+		})
+	}
+}
+
 func TestGenerate_SchemaDefaultAndExamples(t *testing.T) {
 	t.Parallel()
 
