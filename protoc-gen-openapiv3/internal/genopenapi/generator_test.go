@@ -1719,10 +1719,9 @@ func TestGenerate_OneofBodyPathParams(t *testing.T) {
 	}
 }
 
-// TestGenerate_WKTObjectQueryParams checks that google.protobuf.Struct and
-// google.protobuf.Empty query parameters are typed as strings. The runtime
-// reads them from the query string as text (a Struct as its JSON encoding, an
-// Empty as an empty value or {}), not as exploded object properties.
+// TestGenerate_WKTObjectQueryParams checks the types of query parameters
+// that the runtime reads as text: Struct and Value as JSON, and Empty as
+// an empty value or {}.
 func TestGenerate_WKTObjectQueryParams(t *testing.T) {
 	t.Parallel()
 
@@ -1749,6 +1748,9 @@ func TestGenerate_WKTObjectQueryParams(t *testing.T) {
 		"query:all":                  str,
 		"query:filters":              map[string]any{"type": "array", "items": str},
 		"query:namedFilters[string]": str,
+		"query:value":                str,
+		"query:criteria":             map[string]any{"type": "array", "items": str},
+		"query:namedValues[string]":  str,
 	}
 	if diff := cmp.Diff(want, gotSchemas); diff != "" {
 		t.Errorf("query parameter schemas mismatch (-want +got):\n%s", diff)
