@@ -130,6 +130,27 @@ func TestJSONPbMarshal(t *testing.T) {
 	}
 }
 
+func TestJSONPbMarshalStringNonProto(t *testing.T) {
+	var m runtime.JSONPb
+	const invalid = "a\xffb"
+	for _, value := range []any{
+		invalid,
+		proto.String(invalid),
+		[]string{"ok", invalid},
+		map[string]string{"key": invalid},
+		map[string]string{invalid: "one", "a�b": "two"},
+	} {
+		if got, err := m.Marshal(value); err == nil {
+			t.Errorf("Marshal(%T) = %s, want an error", value, got)
+		}
+	}
+
+	// A literal replacement character is valid UTF-8.
+	if got, err := m.Marshal([]string{"é", "a�b"}); err != nil || string(got) != `["é","a�b"]` {
+		t.Errorf("Marshal(valid strings) = %s, %v", got, err)
+	}
+}
+
 func TestJSONPbMarshalFields(t *testing.T) {
 	var m runtime.JSONPb
 	m.UseEnumNumbers = true // builtin fixtures include an enum, expected to be marshaled as int

@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -108,6 +109,12 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 		rv = rv.Elem()
 	}
 
+	// encoding/json silently replaces invalid UTF-8 with U+FFFD. Reject it
+	// as protojson does when marshaling the enclosing message.
+	if rv.Kind() == reflect.String && !utf8.ValidString(rv.String()) {
+		return nil, errors.New("invalid UTF-8 in string field")
+	}
+
 	if rv.Kind() == reflect.Slice {
 		if rv.IsNil() {
 			// A bytes field is not a list, so neither "[]" nor "null" fits:
@@ -119,6 +126,14 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 				return []byte("[]"), nil
 			}
 			return []byte("null"), nil
+		}
+
+		if list, ok := rv.Interface().([]string); ok {
+			for _, str := range list {
+				if !utf8.ValidString(str) {
+					return nil, errors.New("invalid UTF-8 in repeated string field")
+				}
+			}
 		}
 
 		// Unlike an unset response_body, a bytes element is present even
@@ -218,6 +233,10 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 		// must keep its standalone semantics.
 		bytesMap := rv.Type().Elem() == reflect.TypeFor[[]byte]()
 		for _, k := range rv.MapKeys() {
+			// Replacing invalid bytes can turn distinct keys into duplicates.
+			if k.Kind() == reflect.String && !utf8.ValidString(k.String()) {
+				return nil, errors.New("invalid UTF-8 in map key")
+			}
 			value := rv.MapIndex(k)
 			if bytesMap && value.IsNil() {
 				value = reflect.ValueOf([]byte{})
