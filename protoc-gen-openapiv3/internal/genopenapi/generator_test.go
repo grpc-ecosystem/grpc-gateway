@@ -1654,6 +1654,11 @@ func TestGenerate_OneofQueryParams(t *testing.T) {
 			want:   []string{"path:key.id", "query:key.shelf", "query:locale"},
 		},
 		{
+			path:   "/v1/books:find",
+			method: "post",
+			want:   []string{"query:key.shelf", "query:locale"},
+		},
+		{
 			path:   "/v1/books:update",
 			method: "post",
 			want:   []string{"query:requestId"},
