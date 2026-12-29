@@ -47,6 +47,7 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 			k := &keepAlive{recv: recv, interval: interval, send: func() error {
 				if !wroteHeader {
 					w.Header().Set("Content-Type", eventStreamContentType)
+					setNoCache(w.Header())
 					wroteHeader = true
 				}
 				if _, err := w.Write([]byte(eventStreamComment)); err != nil {
@@ -66,6 +67,7 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 				// EventSource connects again when a stream ends, unless the
 				// status is 204.
 				w.Header().Del("Transfer-Encoding")
+				setNoCache(w.Header())
 				w.WriteHeader(http.StatusNoContent)
 			}
 			return
@@ -118,6 +120,9 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 			grpclog.Errorf("Failed to marshal response chunk: %v", err)
 			handleForwardResponseStreamError(ctx, wroteHeader, marshaler, w, req, mux, err, delimiter)
 			return
+		}
+		if events != nil && !wroteHeader {
+			setNoCache(w.Header())
 		}
 		if _, err := w.Write(buf); err != nil {
 			grpclog.Errorf("Failed to send response chunk: %v", err)

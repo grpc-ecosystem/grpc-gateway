@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"mime"
 	"net/http"
-	"net/textproto"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,6 +72,9 @@ type ServerSentEventsOptions struct {
 // EventSource connects again when a stream ends, which calls the method again.
 // The status of a stream that ends without a message is 204 No Content, which
 // tells EventSource to stop.
+//
+// The Cache-Control header of these responses is no-cache, unless something else
+// has set it, for example a forward response option.
 func WithServerSentEvents(opts ServerSentEventsOptions) ServeMuxOption {
 	if opts.KeepAlive < 0 {
 		panic(fmt.Sprintf("runtime: invalid keep-alive interval %v; must not be negative", opts.KeepAlive))
@@ -90,17 +94,33 @@ func (o *ServerSentEventsOptions) event(ctx context.Context, msg proto.Message) 
 }
 
 // acceptsServerSentEvents reports whether the Accept header of req has
-// text/event-stream.
+// text/event-stream, with a weight other than 0.
 func acceptsServerSentEvents(req *http.Request) bool {
 	for _, accept := range req.Header[acceptHeader] {
 		for mediaRange := range strings.SplitSeq(accept, ",") {
-			mediaType, _, _ := strings.Cut(mediaRange, ";")
-			if strings.EqualFold(textproto.TrimString(mediaType), eventStreamContentType) {
+			// If a parameter is invalid, there is still a media type.
+			mediaType, params, _ := mime.ParseMediaType(mediaRange)
+			if mediaType == eventStreamContentType && !isZeroWeight(params["q"]) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// isZeroWeight reports whether q, a weight in an Accept header, is 0, which
+// means "not acceptable" (RFC 9110, section 12.4.2).
+func isZeroWeight(q string) bool {
+	weight, err := strconv.ParseFloat(q, 64)
+	return err == nil && weight == 0
+}
+
+// setNoCache keeps caches from reusing the response, unless the header already
+// says something else about caching.
+func setNoCache(h http.Header) {
+	if _, ok := h["Cache-Control"]; !ok {
+		h.Set("Cache-Control", "no-cache")
+	}
 }
 
 // isEventStream reports whether contentType is text/event-stream.

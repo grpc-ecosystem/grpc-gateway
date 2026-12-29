@@ -16,6 +16,7 @@ import (
 	pb "github.com/grpc-ecosystem/grpc-gateway/v2/runtime/internal/examplepb"
 	"google.golang.org/genproto/googleapis/api/httpbody"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
@@ -138,6 +139,9 @@ func TestServerSentEvents(t *testing.T) {
 			if got, want := resp.Header().Get("Content-Type"), "text/event-stream"; got != want {
 				t.Errorf("Content-Type = %q, want %q", got, want)
 			}
+			if got, want := resp.Result().Header.Get("Cache-Control"), "no-cache"; got != want {
+				t.Errorf("Cache-Control = %q, want %q", got, want)
+			}
 			if diff := cmp.Diff(tt.want, resp.Body.String()); diff != "" {
 				t.Errorf("unexpected body (-want +got):\n%s", diff)
 			}
@@ -160,6 +164,67 @@ func TestServerSentEventsWithoutMessages(t *testing.T) {
 			t.Errorf("%s = %q, want none", h, v)
 		}
 	}
+	// A cached response would stop other clients too.
+	if got, want := resp.Result().Header.Get("Cache-Control"), "no-cache"; got != want {
+		t.Errorf("Cache-Control = %q, want %q", got, want)
+	}
+}
+
+func TestServerSentEventsCacheControlAlreadySet(t *testing.T) {
+	const want = "no-store"
+	mux := runtime.NewServeMux(
+		runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{KeepAlive: 10 * time.Second}),
+		runtime.WithOutgoingHeaderMatcher(func(key string) (string, bool) { return key, true }),
+	)
+	one := &pb.SimpleMessage{Id: "One"}
+
+	for _, tt := range []struct {
+		name     string
+		metadata metadata.MD
+		opts     []func(context.Context, http.ResponseWriter, proto.Message) error
+	}{
+		{
+			name:     "response metadata",
+			metadata: metadata.Pairs("cache-control", want),
+		},
+		{
+			name: "forward response option",
+			opts: []func(context.Context, http.ResponseWriter, proto.Message) error{
+				func(_ context.Context, w http.ResponseWriter, _ proto.Message) error {
+					w.Header().Set("Cache-Control", want)
+					return nil
+				},
+			},
+		},
+	} {
+		for _, start := range []struct {
+			name string
+			step streamStep
+		}{
+			{"event", streamStep{msg: one}},
+			{"comment", streamStep{delay: 15 * time.Second, msg: one}},
+			{"no message", streamStep{err: io.EOF}},
+		} {
+			t.Run(tt.name+", "+start.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					ctx := runtime.NewServerMetadataContext(context.Background(), runtime.ServerMetadata{HeaderMD: tt.metadata})
+					req := httptest.NewRequest(http.MethodGet, "/", nil)
+					req.Header.Set("Accept", "text/event-stream")
+					resp := httptest.NewRecorder()
+					steps := []streamStep{start.step, {err: io.EOF}}
+					runtime.ForwardResponseStream(ctx, mux, &runtime.JSONPb{}, resp, req, func() (proto.Message, error) {
+						step := steps[0]
+						steps = steps[1:]
+						time.Sleep(step.delay)
+						return step.msg, step.err
+					}, tt.opts...)
+					if diff := cmp.Diff([]string{want}, resp.Result().Header.Values("Cache-Control")); diff != "" {
+						t.Errorf("unexpected Cache-Control (-want +got):\n%s", diff)
+					}
+				})
+			})
+		}
+	}
 }
 
 // These responses have to be the same as without the option, although the
@@ -176,6 +241,7 @@ func TestServerSentEventsNotUsed(t *testing.T) {
 		steps     []streamStep
 	}{
 		{"error before a message, own delimiter", pipe, []streamStep{outOfRange}},
+		{"first message with invalid UTF-8", json, []streamStep{{msg: &pb.SimpleMessage{Id: "\xff"}}}},
 		{"HttpBody, own delimiter", pipe, []streamStep{chunk, chunk}},
 		{"HttpBody, then an error", json, []streamStep{chunk, outOfRange}},
 		{"HttpBody as response_body", json, []streamStep{{msg: fakeHTTPBodyResponseWrapper{
@@ -244,6 +310,11 @@ func TestServerSentEventsAccept(t *testing.T) {
 		{"list", []string{"application/json, text/event-stream"}, []runtime.ServeMuxOption{enabled}, true},
 		{"parameters", []string{"Text/Event-Stream ;q=0.9,*/*;q=0.1"}, []runtime.ServeMuxOption{enabled}, true},
 		{"second header", []string{"application/json", "text/event-stream"}, []runtime.ServeMuxOption{enabled}, true},
+		{"smallest weight", []string{"text/event-stream;q=0.001"}, []runtime.ServeMuxOption{enabled}, true},
+		{"weight 0", []string{"text/event-stream;q=0, application/json"}, []runtime.ServeMuxOption{enabled}, false},
+		{"weight 0.0", []string{"text/event-stream; q=0.0"}, []runtime.ServeMuxOption{enabled}, false},
+		{"weight 0.000", []string{"text/event-stream;charset=utf-8;Q=0.000"}, []runtime.ServeMuxOption{enabled}, false},
+		{"invalid parameter", []string{"text/event-stream;q"}, []runtime.ServeMuxOption{enabled}, true},
 		{"no header", nil, []runtime.ServeMuxOption{enabled}, false},
 		{"wildcard", []string{"*/*"}, []runtime.ServeMuxOption{enabled}, false},
 		{"other type", []string{"text/event-stream-2"}, []runtime.ServeMuxOption{enabled}, false},
@@ -392,6 +463,13 @@ func TestServerSentEventsKeepAlive(t *testing.T) {
 				}
 				if got := resp.Header().Get("Content-Type"); got != tt.contentType {
 					t.Errorf("Content-Type = %q, want %q", got, tt.contentType)
+				}
+				cacheControl := ""
+				if tt.contentType == events {
+					cacheControl = "no-cache"
+				}
+				if got := resp.Result().Header.Get("Cache-Control"); got != cacheControl {
+					t.Errorf("Cache-Control = %q, want %q", got, cacheControl)
 				}
 				if got := resp.Header().Get("Transfer-Encoding"); got != "chunked" {
 					t.Errorf("Transfer-Encoding = %q, want %q", got, "chunked")

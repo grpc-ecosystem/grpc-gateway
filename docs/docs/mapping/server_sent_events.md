@@ -108,4 +108,6 @@ Many proxies close a connection after it was idle for a minute or so. With `Keep
 
 The gateway can't respond before the gRPC server has sent its header, and a gRPC server sends it with the first message by default. If the first message can take a while, call `stream.SendHeader(nil)` at the start of the method. The response can then start with a comment. After that it stays an event stream with the status 200, also for an error or a file.
 
+So that proxies don't cache the events, the gateway sets `Cache-Control: no-cache`. To send something else, set the header in a [forward response option](customizing_your_gateway.md#set-http-headers).
+
 Some proxies also buffer responses, which delays the events. For nginx, turn this off with [`proxy_buffering off`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering).
