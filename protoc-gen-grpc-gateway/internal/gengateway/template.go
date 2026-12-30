@@ -149,7 +149,7 @@ func (b binding) LookupEnum(p descriptor.Parameter) *descriptor.Enum {
 }
 
 // FieldMaskField returns the golang-style name of the variable for a FieldMask, if there is exactly one of that type in
-// the message. Otherwise, it returns an empty string.
+// the message and it is not the body itself. Otherwise, it returns an empty string.
 func (b binding) FieldMaskField() string {
 	var fieldMaskField *descriptor.Field
 	for _, f := range b.Method.RequestType.Fields {
@@ -162,6 +162,9 @@ func (b binding) FieldMaskField() string {
 		}
 	}
 	if fieldMaskField != nil {
+		if b.Body != nil && b.Body.FieldPath.String() == fieldMaskField.GetName() {
+			return ""
+		}
 		if b.UseOpaqueAPI {
 			return casing.Camel(fieldMaskField.GetName())
 		}
@@ -413,8 +416,8 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 		err error
 {{- end }}
 	)
+{{- $isFieldMask := and $AllowPatchFeature (eq (.HTTPMethod) "PATCH") (.FieldMaskField) (.BodyFieldIsMessage) }}
 {{- if .Body }}
-	{{- $isFieldMask := and $AllowPatchFeature (eq (.HTTPMethod) "PATCH") (.FieldMaskField) (.BodyFieldIsMessage) }}
 	{{- if $isFieldMask }}
 	newReader, berr := utilities.IOReaderFactory(req.Body)
 	if berr != nil {
@@ -460,22 +463,13 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 	}
 	{{- if $isFieldMask }}
 	{{- if $UseOpaqueAPI }}
-	if !protoReq.Has{{ .FieldMaskField }}() || len(protoReq.Get{{ .FieldMaskField }}().GetPaths()) == 0 {
-			if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Get{{ .GetBodyFieldStructName }}()); err != nil {
-				return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-			} else {
-				protoReq.Set{{ .FieldMaskField }}(fieldMask)
-			}
-	}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Get{{ .GetBodyFieldStructName }}())
 	{{- else }}
-	if protoReq.{{ .FieldMaskField }} == nil || len(protoReq.{{ .FieldMaskField }}.GetPaths()) == 0 {
-			if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), {{ .Body.AssignableExpr "protoReq" .Method.Service.File.GoPkg.Path }}); err != nil {
-				return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-			} else {
-				protoReq.{{ .FieldMaskField }} = fieldMask
-			}
-	}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), {{ .Body.AssignableExpr "protoReq" .Method.Service.File.GoPkg.Path }})
 	{{- end }}
+	if berr != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
+	}
 	{{- end }}
 {{- end }}
 {{- if .PathParams }}
@@ -567,6 +561,19 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }}); err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
+{{- end }}
+{{- if $isFieldMask }}
+	// The path and the query can set the mask too, so the one from the body
+	// is only used now.
+	{{- if $UseOpaqueAPI }}
+	if !protoReq.Has{{ .FieldMaskField }}() || len(protoReq.Get{{ .FieldMaskField }}().GetPaths()) == 0 {
+		protoReq.Set{{ .FieldMaskField }}(fieldMask)
+	}
+	{{- else }}
+	if protoReq.{{ .FieldMaskField }} == nil || len(protoReq.{{ .FieldMaskField }}.GetPaths()) == 0 {
+		protoReq.{{ .FieldMaskField }} = fieldMask
+	}
+	{{- end }}
 {{- end }}
 	if req.Body != nil {
 		_, _ = io.Copy(io.Discard, req.Body)
@@ -671,8 +678,8 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 		err error
 {{- end }}
 	)
+{{- $isFieldMask := and $AllowPatchFeature (eq (.HTTPMethod) "PATCH") (.FieldMaskField) (.BodyFieldIsMessage) }}
 {{- if .Body }}
-	{{- $isFieldMask := and $AllowPatchFeature (eq (.HTTPMethod) "PATCH") (.FieldMaskField) (.BodyFieldIsMessage) }}
 	{{- if $isFieldMask }}
 	newReader, berr := utilities.IOReaderFactory(req.Body)
 	if berr != nil {
@@ -718,22 +725,13 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 	}
 	{{- if $isFieldMask }}
 	{{- if $UseOpaqueAPI }}
-	if !protoReq.Has{{ .FieldMaskField }}() || len(protoReq.Get{{ .FieldMaskField }}().GetPaths()) == 0 {
-			if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Get{{ .GetBodyFieldStructName }}()); err != nil {
-				return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-			} else {
-				protoReq.Set{{ .FieldMaskField }}(fieldMask)
-			}
-	}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Get{{ .GetBodyFieldStructName }}())
 	{{- else }}
-	if protoReq.{{ .FieldMaskField }} == nil || len(protoReq.{{ .FieldMaskField }}.GetPaths()) == 0 {
-			if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), {{ .Body.AssignableExpr "protoReq" .Method.Service.File.GoPkg.Path }}); err != nil {
-				return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-			} else {
-				protoReq.{{.FieldMaskField}} = fieldMask
-			}
-	}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), {{ .Body.AssignableExpr "protoReq" .Method.Service.File.GoPkg.Path }})
 	{{- end }}
+	if berr != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
+	}
 	{{- end }}
 {{- end }}
 {{- if .PathParams}}
@@ -826,6 +824,19 @@ func local_request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 {{- end}}
+{{- if $isFieldMask }}
+	// The path and the query can set the mask too, so the one from the body
+	// is only used now.
+	{{- if $UseOpaqueAPI }}
+	if !protoReq.Has{{ .FieldMaskField }}() || len(protoReq.Get{{ .FieldMaskField }}().GetPaths()) == 0 {
+		protoReq.Set{{ .FieldMaskField }}(fieldMask)
+	}
+	{{- else }}
+	if protoReq.{{ .FieldMaskField }} == nil || len(protoReq.{{ .FieldMaskField }}.GetPaths()) == 0 {
+		protoReq.{{ .FieldMaskField }} = fieldMask
+	}
+	{{- end }}
+{{- end }}
 {{- if .Method.GetServerStreaming }}
 	// TODO
 {{- else}}

@@ -334,12 +334,9 @@ func request_OpaqueEcommerceService_OpaqueUpdateProduct_0(ctx context.Context, m
 			return nil, metadata, status.Error(codes.InvalidArgument, "unexpected data after request body")
 		}
 	}
-	if !protoReq.HasUpdateMask() || len(protoReq.GetUpdateMask().GetPaths()) == 0 {
-		if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.GetProduct()); err != nil {
-			return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-		} else {
-			protoReq.SetUpdateMask(fieldMask)
-		}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), protoReq.GetProduct())
+	if berr != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
 	}
 	val, ok := pathParams["product.product_id"]
 	if !ok {
@@ -354,6 +351,11 @@ func request_OpaqueEcommerceService_OpaqueUpdateProduct_0(ctx context.Context, m
 	}
 	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_OpaqueEcommerceService_OpaqueUpdateProduct_0); err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	// The path and the query can set the mask too, so the one from the body
+	// is only used now.
+	if !protoReq.HasUpdateMask() || len(protoReq.GetUpdateMask().GetPaths()) == 0 {
+		protoReq.SetUpdateMask(fieldMask)
 	}
 	if req.Body != nil {
 		_, _ = io.Copy(io.Discard, req.Body)
@@ -383,12 +385,9 @@ func local_request_OpaqueEcommerceService_OpaqueUpdateProduct_0(ctx context.Cont
 			return nil, metadata, status.Error(codes.InvalidArgument, "unexpected data after request body")
 		}
 	}
-	if !protoReq.HasUpdateMask() || len(protoReq.GetUpdateMask().GetPaths()) == 0 {
-		if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.GetProduct()); err != nil {
-			return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-		} else {
-			protoReq.SetUpdateMask(fieldMask)
-		}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), protoReq.GetProduct())
+	if berr != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
 	}
 	val, ok := pathParams["product.product_id"]
 	if !ok {
@@ -403,6 +402,11 @@ func local_request_OpaqueEcommerceService_OpaqueUpdateProduct_0(ctx context.Cont
 	}
 	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_OpaqueEcommerceService_OpaqueUpdateProduct_0); err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	// The path and the query can set the mask too, so the one from the body
+	// is only used now.
+	if !protoReq.HasUpdateMask() || len(protoReq.GetUpdateMask().GetPaths()) == 0 {
+		protoReq.SetUpdateMask(fieldMask)
 	}
 	msg, err := server.OpaqueUpdateProduct(ctx, &protoReq)
 	return msg, metadata, err
