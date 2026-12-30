@@ -140,6 +140,22 @@ func TestAnnotateContext_DefaultMatcherDropsGrpcMetadata(t *testing.T) {
 	}
 }
 
+// EventSource sends the header when it reconnects, so that a stream can continue
+// after the last event the client received.
+func TestAnnotateContext_ForwardsLastEventID(t *testing.T) {
+	ctx := context.Background()
+	request := httptest.NewRequest(http.MethodGet, "/v1", nil)
+	request.Header.Set("Last-Event-ID", "42")
+	annotated, err := runtime.AnnotateContext(ctx, runtime.NewServeMux(), request, "/example.Example/Example")
+	if err != nil {
+		t.Fatalf("runtime.AnnotateContext(ctx, %#v) failed with %v; want success", request, err)
+	}
+	md, _ := metadata.FromOutgoingContext(annotated)
+	if got, want := md["grpcgateway-last-event-id"], []string{"42"}; !reflect.DeepEqual(got, want) {
+		t.Errorf(`md["grpcgateway-last-event-id"] = %q; want %q`, got, want)
+	}
+}
+
 func TestAnnotateContext_ForwardGrpcBinaryMetadata(t *testing.T) {
 	ctx := context.Background()
 	expectedRPCName := "/example.Example/Example"

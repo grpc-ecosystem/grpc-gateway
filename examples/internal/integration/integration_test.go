@@ -1918,6 +1918,88 @@ func TestResponseBodyStream(t *testing.T) {
 	}
 }
 
+func TestServerSentEvents(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		path        string
+		contentType string
+		want        []string
+	}{
+		{
+			name:        "stream",
+			path:        "/responsebody/stream/foo",
+			contentType: "text/event-stream",
+			want: []string{
+				`data: {"result":{"data":"first foo"}}`, "",
+				`data: {"result":{"data":"second foo"}}`, "",
+			},
+		},
+		{
+			name:        "HttpBody stream",
+			path:        "/v1/example/download",
+			contentType: "text/html",
+			want:        []string{"Hello 1", "Hello 2"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, body := getServerSentEvents(t, tt.path)
+			if got, want := resp.StatusCode, http.StatusOK; got != want {
+				t.Errorf("resp.StatusCode = %d; want %d", got, want)
+			}
+			if got := resp.Header.Get("Content-Type"); got != tt.contentType {
+				t.Errorf("Content-Type = %q; want %q", got, tt.contentType)
+			}
+			if diff := cmp.Diff(body, tt.want); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}
+
+func TestServerSentEventsError(t *testing.T) {
+	// The server lists what the tests have created, and fails after that.
+	apiURL := "http://localhost:8088/v1/example/a_bit_of_everything"
+	created, err := http.Post(apiURL, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatalf("http.Post(%q) failed with %v; want success", apiURL, err)
+	}
+	created.Body.Close()
+
+	resp, body := getServerSentEvents(t, "/v1/example/a_bit_of_everything?error=true")
+	if got, want := resp.StatusCode, http.StatusOK; got != want {
+		t.Errorf("resp.StatusCode = %d; want %d", got, want)
+	}
+	if len(body) < 4 {
+		t.Fatalf("got %q; want a message and an error", body)
+	}
+	want := []string{`data: {"error":{"code":3,"message":"error","details":[]}}`, ""}
+	if diff := cmp.Diff(body[len(body)-2:], want); diff != "" {
+		t.Error(diff)
+	}
+}
+
+// getServerSentEvents requests path like EventSource does, and returns the lines
+// of the response.
+func getServerSentEvents(t *testing.T, path string) (*http.Response, []string) {
+	t.Helper()
+	apiURL := "http://localhost:8088" + path
+	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	if err != nil {
+		t.Fatalf("http.NewRequest() failed with %v; want success", err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("http.Get(%q) failed with %v; want success", apiURL, err)
+	}
+	defer resp.Body.Close()
+	body, err := readAll(resp.Body)
+	if err != nil {
+		t.Fatalf("readAll(resp.Body) failed with %v; want success", err)
+	}
+	return resp, body
+}
+
 func TestResponseBodyStreamHttpBody(t *testing.T) {
 	apiURL := "http://localhost:8088/v1/example/download"
 	resp, err := http.Get(apiURL)

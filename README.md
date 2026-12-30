@@ -684,7 +684,8 @@ See also these community example repositories:
 - Method parameters in the request path.
 - Method parameters in the query string.
 - Enum fields in the path parameter (including repeated enum fields).
-- Mapping streaming APIs to newline-delimited JSON streams.
+- Mapping streaming APIs to newline-delimited JSON streams, and optionally to
+  [server-sent events](https://grpc-ecosystem.github.io/grpc-gateway/docs/mapping/server_sent_events/).
 - Mapping permanent HTTP headers (e.g. `Authorization`, `Cookie`) to gRPC metadata (prefixed with `grpcgateway-`),
   and optionally headers with the `Grpc-Metadata-` prefix.
 - Optionally emitting API definitions for
