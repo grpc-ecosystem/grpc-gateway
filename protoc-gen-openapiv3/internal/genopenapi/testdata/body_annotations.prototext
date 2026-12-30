@@ -1,0 +1,116 @@
+file_to_generate: "body/v1/body.proto"
+proto_file: {
+  name: "google/api/httpbody.proto"
+  package: "google.api"
+  message_type: { name: "HttpBody" }
+  options: { go_package: "google.golang.org/genproto/googleapis/api/httpbody;httpbody" }
+}
+proto_file: {
+  name: "body/v1/body.proto"
+  package: "body.v1"
+  dependency: "google/api/httpbody.proto"
+  message_type: { name: "Book" }
+  message_type: {
+    name: "Request"
+    field: {
+      name: "name"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "name"
+      options: { [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: { description: "New name." pattern: "^[a-z]+$" max_length: 63 } }
+    }
+    field: {
+      name: "tags"
+      number: 2
+      label: LABEL_REPEATED
+      type: TYPE_STRING
+      json_name: "tags"
+      options: { [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: { title: "Tags" max_items: 3 max_length: 20 } }
+    }
+    field: {
+      name: "book"
+      number: 3
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      json_name: "book"
+      type_name: ".body.v1.Book"
+      options: { [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: { description: "The new book." title: "Book" } }
+    }
+    field: {
+      name: "described"
+      number: 4
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      json_name: "described"
+      type_name: ".body.v1.Book"
+      options: { [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: { description: "Only described." } }
+    }
+    field: {
+      name: "commented"
+      number: 5
+      label: LABEL_OPTIONAL
+      type: TYPE_STRING
+      json_name: "commented"
+    }
+  }
+  message_type: {
+    name: "Response"
+    field: {
+      name: "count"
+      number: 1
+      label: LABEL_OPTIONAL
+      type: TYPE_INT32
+      json_name: "count"
+      options: { [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: { description: "Books left." minimum: 0 } }
+    }
+    field: {
+      name: "file"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      json_name: "file"
+      type_name: ".google.api.HttpBody"
+      options: { [grpc.gateway.protoc_gen_openapiv3.options.openapiv3_field]: { description: "The cover image." } }
+    }
+  }
+  service: {
+    name: "Library"
+    method: {
+      name: "SetName"
+      input_type: ".body.v1.Request"
+      output_type: ".body.v1.Response"
+      options: { [google.api.http]: { put: "/v1/name" body: "name" response_body: "count" } }
+    }
+    method: {
+      name: "SetTags"
+      input_type: ".body.v1.Request"
+      output_type: ".body.v1.Response"
+      options: { [google.api.http]: { put: "/v1/tags" body: "tags" response_body: "file" } }
+    }
+    method: {
+      name: "SetBook"
+      input_type: ".body.v1.Request"
+      output_type: ".body.v1.Response"
+      server_streaming: true
+      options: { [google.api.http]: { put: "/v1/book" body: "book" response_body: "count" } }
+    }
+    method: {
+      name: "SetDescribed"
+      input_type: ".body.v1.Request"
+      output_type: ".body.v1.Response"
+      options: { [google.api.http]: { put: "/v1/described" body: "described" } }
+    }
+    method: {
+      name: "SetCommented"
+      input_type: ".body.v1.Request"
+      output_type: ".body.v1.Response"
+      options: { [google.api.http]: { put: "/v1/commented" body: "commented" } }
+    }
+  }
+  source_code_info: {
+    location: { path: [4, 1, 2, 4] span: [0, 0, 0] leading_comments: " From the comment.\n" }
+  }
+  options: { go_package: "example.com/body/v1;bodyv1" }
+  syntax: "proto3"
+}

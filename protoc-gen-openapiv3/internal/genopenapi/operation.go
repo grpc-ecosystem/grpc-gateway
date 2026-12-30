@@ -369,21 +369,40 @@ func applyParameterAnnotation(param *Parameter, field *descriptor.Field, scope p
 	ann = withoutSchemaFields(checkedValidationAnnotation(field, ann), "deprecated")
 	switch scope {
 	case wholeFieldValue:
-		if param.Schema.Ref != "" {
-			if !annotationNeedsSchemaBody(ann) {
-				return
-			}
-			wrapped := &Schema{AllOf: []*SchemaOrRef{{Ref: param.Schema.Ref}}}
-			applySchemaBodyOverride(wrapped, ann)
-			applyValueValidation(wrapped, ann)
-			param.Schema = &SchemaOrRef{Value: wrapped}
-			return
-		}
-		applySchemaBodyOverride(param.Schema.Value, ann)
-		applyFieldValidation(param.Schema.Value, field, ann)
+		param.Schema = withFieldAnnotation(param.Schema, field, ann)
 	case mapEntryValue:
 		param.Schema = withValueValidation(param.Schema, ann)
 	}
+}
+
+// withFieldAnnotation returns the schema of field with the keywords of its
+// openapiv3_field annotation applied. A $ref is wrapped in allOf if any of them
+// can't sit next to it.
+func withFieldAnnotation(schema *SchemaOrRef, field *descriptor.Field, ann *options.Schema) *SchemaOrRef {
+	if schema.Ref != "" {
+		if !annotationNeedsSchemaBody(ann) {
+			return schema
+		}
+		wrapped := &Schema{AllOf: []*SchemaOrRef{{Ref: schema.Ref}}}
+		applySchemaBodyOverride(wrapped, ann)
+		applyValueValidation(wrapped, ann)
+		return &SchemaOrRef{Value: wrapped}
+	}
+	applySchemaBodyOverride(schema.Value, ann)
+	applyFieldValidation(schema.Value, field, ann)
+	return schema
+}
+
+// annotatedFieldSchema returns the schema of a field that is a whole request
+// or response body, with its openapiv3_field annotation applied. The
+// annotation's description is left out, since it goes on the body itself.
+func (b *schemaBuilder) annotatedFieldSchema(field *descriptor.Field) *SchemaOrRef {
+	schema := b.fieldSchema(field)
+	ann, ok := fieldSchemaAnnotation(field)
+	if !ok {
+		return schema
+	}
+	return withFieldAnnotation(schema, field, checkedValidationAnnotation(field, ann))
 }
 
 // isTextQueryMessage reports whether the runtime expects text in place of
@@ -510,9 +529,14 @@ func buildRequestBody(b *schemaBuilder, m *descriptor.Method, binding *descripto
 
 	// body="field_name": the body is the type of that single field.
 	bodyField := binding.Body.FieldPath[len(binding.Body.FieldPath)-1].Target
+	desc := fieldComments(b.reg, bodyField)
+	if ann, _ := fieldSchemaAnnotation(bodyField); ann.GetDescription() != "" {
+		desc = ann.GetDescription()
+	}
 	return &RequestBodyRef{Value: &RequestBody{
-		Content:  map[string]*MediaType{"application/json": {Schema: b.fieldSchema(bodyField)}},
-		Required: true,
+		Description: desc,
+		Content:     map[string]*MediaType{"application/json": {Schema: b.annotatedFieldSchema(bodyField)}},
+		Required:    true,
 	}}
 }
 
@@ -532,6 +556,13 @@ func buildResponses(b *schemaBuilder, m *descriptor.Method, binding *descriptor.
 		if desc == "" {
 			desc = "A successful response."
 		}
+		var bodyField *descriptor.Field
+		if binding.ResponseBody != nil && len(binding.ResponseBody.FieldPath) > 0 {
+			bodyField = binding.ResponseBody.FieldPath[len(binding.ResponseBody.FieldPath)-1].Target
+			if ann, _ := fieldSchemaAnnotation(bodyField); ann.GetDescription() != "" {
+				desc = ann.GetDescription()
+			}
+		}
 		if isHTTPBodyResponse(m, binding) {
 			// The runtime writes the data of a google.api.HttpBody as the
 			// raw response body, with its content_type as the Content-Type,
@@ -543,9 +574,8 @@ func buildResponses(b *schemaBuilder, m *descriptor.Method, binding *descriptor.
 			}}
 		} else {
 			var schema *SchemaOrRef
-			if binding.ResponseBody != nil && len(binding.ResponseBody.FieldPath) > 0 {
-				lastField := binding.ResponseBody.FieldPath[len(binding.ResponseBody.FieldPath)-1]
-				schema = b.fieldSchema(lastField.Target)
+			if bodyField != nil {
+				schema = b.annotatedFieldSchema(bodyField)
 			} else if wkt := wellKnownTypeSchema(m.ResponseType.FQMN()); wkt != nil {
 				schema = &SchemaOrRef{Value: wkt}
 			} else {

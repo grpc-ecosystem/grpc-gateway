@@ -818,6 +818,7 @@
           }
         ],
         "requestBody": {
+          "description": "The book to create.",
           "content": {
             "application/json": {
               "schema": {
@@ -894,6 +895,7 @@
           }
         ],
         "requestBody": {
+          "description": "The book to update.\n\nThe book's `name` field is used to identify the book to be updated.\nFormat: publishers/{publisher}/books/{book}",
           "content": {
             "application/json": {
               "schema": {

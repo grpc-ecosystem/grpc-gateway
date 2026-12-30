@@ -269,7 +269,10 @@ service BookService {
   from a single query value.
 - `body="*"` synthesises an inline object schema that includes every request
   field **except** path parameters.
-- `body="field"` uses that single field's type as the request body.
+- `body="field"` uses that single field's type as the request body. An
+  `openapiv3_field` annotation on the field applies to the body, with its
+  description on the request body itself. The same goes for the response with
+  `response_body`.
 - A map field becomes a single `name[keyType]` query parameter (for example
   `labels[string]`, sent as `?labels[foo]=bar`) whose schema is the value
   type. Maps whose values are messages are left out, since the runtime can't
