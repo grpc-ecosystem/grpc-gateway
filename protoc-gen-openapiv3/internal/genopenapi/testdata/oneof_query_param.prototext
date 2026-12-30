@@ -158,6 +158,10 @@ proto_file: {
       options: {
         [google.api.http]: {
           get: "/v1/books/{key.id}:find"
+          additional_bindings: {
+            post: "/v1/books:find"
+            body: "key.id"
+          }
         }
       }
     }

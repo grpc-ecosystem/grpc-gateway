@@ -131,6 +131,13 @@ func buildParameters(b *schemaBuilder, m *descriptor.Method, binding *descriptor
 	if m.RequestType == nil {
 		return params
 	}
+	var bodyPath descriptor.FieldPath
+	if binding.Body != nil {
+		bodyPath = binding.Body.FieldPath
+		if len(bodyPath) == 0 {
+			return params // body="*"
+		}
+	}
 	cycle := make(queryCycleChecker)
 	for _, field := range m.RequestType.Fields {
 		if !isVisible(fieldVisibility(field), b.reg) {
@@ -141,15 +148,11 @@ func buildParameters(b *schemaBuilder, m *descriptor.Method, binding *descriptor
 			// Already handled as a path parameter, skip.
 			continue
 		}
-		if isBodyField(field, binding.Body) {
-			// This field is part of the request body, skip.
-			continue
-		}
-		if isPathSameOneof(field, binding.PathParams) || isBodySameOneof(field, binding.Body) {
+		if isPathSameOneof(field, binding.PathParams) {
 			// Another member of this oneof is already set, skip.
 			continue
 		}
-		params = append(params, b.queryParameters(field, "", false, subPathParams(field.GetName(), binding.PathParams), cycle)...)
+		params = append(params, b.queryParameters(field, "", false, subPathParams(field.GetName(), binding.PathParams), bodyPath, cycle)...)
 	}
 	return params
 }
@@ -184,7 +187,22 @@ func buildParameters(b *schemaBuilder, m *descriptor.Method, binding *descriptor
 // pathParams are the path parameters nested under field, relative to field's
 // message (see subPathParams). Nested fields bound to one of them are already
 // emitted as path parameters, so they are skipped.
-func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, parentDeprecated bool, pathParams []descriptor.Parameter, cycle queryCycleChecker) []*ParameterRef {
+func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, parentDeprecated bool, pathParams []descriptor.Parameter, bodyPath descriptor.FieldPath, cycle queryCycleChecker) []*ParameterRef {
+	// Follow the body path only through its own branch. Siblings remain
+	// query parameters unless they belong to the same oneof.
+	if len(bodyPath) > 0 {
+		switch {
+		case sameOneof(field, bodyPath[0].Target):
+			return nil
+		case field != bodyPath[0].Target:
+			bodyPath = nil
+		case len(bodyPath) == 1 || field.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED || isQueryValueMessage(field.GetTypeName()):
+			return nil
+		default:
+			bodyPath = bodyPath[1:]
+		}
+	}
+
 	name := prefix + jsonName(field)
 	ann, _ := fieldSchemaAnnotation(field)
 	deprecated := parentDeprecated || fieldDeprecated(field) || ann.GetDeprecated()
@@ -234,7 +252,7 @@ func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, 
 					// Another member of this oneof is a path parameter, skip.
 					continue
 				}
-				out = append(out, b.queryParameters(nested, name+".", deprecated, subPathParams(nested.GetName(), pathParams), cycle)...)
+				out = append(out, b.queryParameters(nested, name+".", deprecated, subPathParams(nested.GetName(), pathParams), bodyPath, cycle)...)
 			}
 			return out
 		}
@@ -1089,12 +1107,6 @@ func isPathSameOneof(field *descriptor.Field, params []descriptor.Parameter) boo
 	return false
 }
 
-// isBodySameOneof reports whether another member of field's oneof is the body
-// field.
-func isBodySameOneof(field *descriptor.Field, body *descriptor.Body) bool {
-	return body != nil && len(body.FieldPath) > 0 && sameOneof(field, body.FieldPath[0].Target)
-}
-
 // sameOneof reports whether a and b are different members of the same oneof.
 // Proto3 optional fields each have their own synthetic oneof, so they never
 // match another field.
@@ -1142,19 +1154,4 @@ func (b *schemaBuilder) fieldConsumedByPathParams(field *descriptor.Field, param
 		}
 	}
 	return true
-}
-
-func isBodyField(field *descriptor.Field, body *descriptor.Body) bool {
-	if body == nil {
-		return false
-	}
-	if len(body.FieldPath) == 0 {
-		return true // body="*"
-	}
-	for _, fp := range body.FieldPath {
-		if fp.Target == field {
-			return true
-		}
-	}
-	return false
 }
