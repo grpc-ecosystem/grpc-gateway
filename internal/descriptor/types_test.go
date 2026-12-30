@@ -612,3 +612,37 @@ func TestFieldPathAssignableExprPrepOneofMismatchError(t *testing.T) {
 		t.Errorf("oneof type mismatch error = %q; want %q", msgText, want)
 	}
 }
+
+func TestFieldPathAssignableExprNestedOneofStandalone(t *testing.T) {
+	msg := &Message{
+		File: &File{
+			FileDescriptorProto: &descriptorpb.FileDescriptorProto{},
+			GoPkg:               GoPackage{Path: "example", Name: "example_pb", Alias: "extExamplePb"},
+		},
+		Outers: []string{"Order"},
+		DescriptorProto: &descriptorpb.DescriptorProto{
+			Name:      proto.String("Sub"),
+			OneofDecl: []*descriptorpb.OneofDescriptorProto{{Name: proto.String("code")}},
+		},
+		ForcePrefixedName: true,
+	}
+	field := &Field{
+		Message: msg,
+		FieldDescriptorProto: &descriptorpb.FieldDescriptorProto{
+			Name:       proto.String("id"),
+			Number:     proto.Int32(1),
+			Label:      descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+			Type:       descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+			OneofIndex: proto.Int32(0),
+		},
+		ForcePrefixedName: true,
+	}
+	fieldPath := FieldPath{{Name: "id", Target: field}}
+
+	if got, want := fieldPath.AssignableExpr("protoReq", "example"), "protoReq.Code.(*extExamplePb.Order_Sub_Id).Id"; got != want {
+		t.Errorf("AssignableExpr() = %q; want %q", got, want)
+	}
+	if got, want := fieldPath.AssignableExprPrep("protoReq", "example"), "protoReq.Code =&extExamplePb.Order_Sub_Id{}"; !strings.Contains(got, want) {
+		t.Errorf("AssignableExprPrep() = %q; want it to contain %q", got, want)
+	}
+}

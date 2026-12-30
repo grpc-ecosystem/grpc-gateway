@@ -456,10 +456,6 @@ func (p FieldPath) AssignableExpr(msgExpr string, currentPackage string) string 
 			oneOfName, wrapper := c.oneofGoNames()
 			oneofFieldName := msg.GoType(currentPackage) + "_" + wrapper
 
-			if c.Target.ForcePrefixedName {
-				oneofFieldName = msg.File.Pkg() + "." + msg.GetName() + "_" + wrapper
-			}
-
 			components = components + "." + oneOfName + ".(*" + oneofFieldName + ")"
 		}
 
@@ -491,10 +487,6 @@ func (p FieldPath) AssignableExprPrep(msgExpr string, currentPackage string) str
 			msg := c.Target.Message
 			oneOfName, wrapper := c.oneofGoNames()
 			oneofFieldName := msg.GoType(currentPackage) + "_" + wrapper
-
-			if c.Target.ForcePrefixedName {
-				oneofFieldName = msg.File.Pkg() + "." + msg.GetName() + "_" + wrapper
-			}
 
 			components = components + "." + oneOfName
 			s := `if %s == nil {
