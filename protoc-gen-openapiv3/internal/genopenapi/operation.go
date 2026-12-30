@@ -387,11 +387,14 @@ func applyParameterAnnotation(param *Parameter, field *descriptor.Field, scope p
 	}
 }
 
-// isTextQueryMessage reports whether typeName is an object in a body but text
-// in the query string: the runtime reads a google.protobuf.Struct from its JSON
-// encoding, and a google.protobuf.Empty from an empty value or {}.
+// isTextQueryMessage reports whether the runtime expects text in place of
+// the body schema: JSON for Struct and Value, or an empty value or {} for Empty.
 func isTextQueryMessage(typeName string) bool {
-	return typeName == ".google.protobuf.Struct" || typeName == ".google.protobuf.Empty"
+	switch typeName {
+	case ".google.protobuf.Struct", ".google.protobuf.Value", ".google.protobuf.Empty":
+		return true
+	}
+	return false
 }
 
 // queryValueSchema returns the schema of a query parameter value for field.
