@@ -54,7 +54,7 @@ func (b *schemaBuilder) fieldSchema(field *descriptor.Field) *SchemaOrRef {
 	// regular message hands the resolved descriptor to scalarOrRef so it does
 	// not have to look it up again, and a miss emits an open-object array
 	// directly (avoiding a redundant lookup in scalarOrRef).
-	if field.GetType() == descriptorpb.FieldDescriptorProto_TYPE_MESSAGE {
+	if isMessageField(field) {
 		msg, err := b.reg.LookupMsg("", field.GetTypeName())
 		if err != nil {
 			grpclog.Infof("protoc-gen-openapiv3: cannot resolve message %q for repeated field %q: %v; emitting open object array",
@@ -82,6 +82,17 @@ func (b *schemaBuilder) fieldSchema(field *descriptor.Field) *SchemaOrRef {
 			Items: b.scalarOrRef(field),
 		},
 	}
+}
+
+// isMessageField reports whether the values of field are messages. A proto2
+// group only differs from a message field in its binary encoding.
+func isMessageField(field *descriptor.Field) bool {
+	switch field.GetType() {
+	case descriptorpb.FieldDescriptorProto_TYPE_MESSAGE,
+		descriptorpb.FieldDescriptorProto_TYPE_GROUP:
+		return true
+	}
+	return false
 }
 
 // messageRef returns a $ref to the given message's component schema, ensuring
@@ -152,7 +163,8 @@ func (b *schemaBuilder) scalarOrRef(field *descriptor.Field) *SchemaOrRef {
 		return &SchemaOrRef{Value: &Schema{Type: SchemaType{"boolean"}}}
 	case descriptorpb.FieldDescriptorProto_TYPE_BYTES:
 		return &SchemaOrRef{Value: &Schema{Type: SchemaType{"string"}, Format: "byte"}}
-	case descriptorpb.FieldDescriptorProto_TYPE_MESSAGE:
+	case descriptorpb.FieldDescriptorProto_TYPE_MESSAGE,
+		descriptorpb.FieldDescriptorProto_TYPE_GROUP:
 		// Well-known types are inlined; everything else is referenced.
 		if wkt := wellKnownTypeSchema(field.GetTypeName()); wkt != nil {
 			return &SchemaOrRef{Value: wkt}

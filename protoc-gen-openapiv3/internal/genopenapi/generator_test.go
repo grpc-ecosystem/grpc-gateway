@@ -1531,6 +1531,92 @@ func TestGenerate_RecursivePathParam(t *testing.T) {
 	}
 }
 
+// TestGenerate_Group verifies that proto2 groups are described as the messages
+// they are in JSON and in the query string.
+func TestGenerate_Group(t *testing.T) {
+	t.Parallel()
+
+	req := loadRequest(t, "testdata/group.prototext")
+	got := runGenerator(t, req)
+
+	type schema struct {
+		Ref        string            `json:"$ref"`
+		Type       string            `json:"type"`
+		Items      *schema           `json:"items"`
+		Properties map[string]schema `json:"properties"`
+	}
+	type operation struct {
+		Parameters []struct {
+			Name string `json:"name"`
+			In   string `json:"in"`
+		} `json:"parameters"`
+		RequestBody struct {
+			Content map[string]struct {
+				Schema schema `json:"schema"`
+			} `json:"content"`
+		} `json:"requestBody"`
+	}
+	var doc struct {
+		Paths      map[string]map[string]operation `json:"paths"`
+		Components struct {
+			Schemas map[string]schema `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("unmarshal output: %v\n%s", err, got)
+	}
+
+	str := schema{Type: "string"}
+	filter := schema{Ref: "#/components/schemas/search.v1.SearchRequest.Filter"}
+	items := schema{Type: "array", Items: &schema{Ref: "#/components/schemas/search.v1.SearchRequest.Item"}}
+
+	wantSchemas := map[string]schema{
+		"search.v1.SearchRequest": {
+			Type:       "object",
+			Properties: map[string]schema{"id": str, "filter": filter, "item": items},
+		},
+		"search.v1.SearchRequest.Filter": {
+			Type:       "object",
+			Properties: map[string]schema{"kind": str, "owner": str},
+		},
+		"search.v1.SearchRequest.Item": {
+			Type:       "object",
+			Properties: map[string]schema{"sku": str},
+		},
+	}
+	for name, want := range wantSchemas {
+		if diff := cmp.Diff(want, doc.Components.Schemas[name]); diff != "" {
+			t.Errorf("component schema %s mismatch (-want +got):\n%s", name, diff)
+		}
+	}
+
+	wantParams := map[string][]string{
+		"/v1/search/{id}":         {"path id", "query filter.kind", "query filter.owner"},
+		"/v1/kinds/{filter.kind}": {"path filter.kind", "query id", "query filter.owner"},
+	}
+	for path, want := range wantParams {
+		var params []string
+		for _, p := range doc.Paths[path]["get"].Parameters {
+			params = append(params, p.In+" "+p.Name)
+		}
+		if diff := cmp.Diff(want, params); diff != "" {
+			t.Errorf("parameters of GET %s mismatch (-want +got):\n%s", path, diff)
+		}
+	}
+
+	wantBodies := map[string]map[string]schema{
+		"/v1/search": {"id": str, "filter": filter, "item": items},
+		// Every field of the group is a path parameter, so it's not in the body.
+		"/v1/kinds/{filter.kind}/owners/{filter.owner}": {"id": str, "item": items},
+	}
+	for path, want := range wantBodies {
+		body := doc.Paths[path]["post"].RequestBody.Content["application/json"].Schema
+		if diff := cmp.Diff(want, body.Properties); diff != "" {
+			t.Errorf("request body properties of POST %s mismatch (-want +got):\n%s", path, diff)
+		}
+	}
+}
+
 // TestGenerate_EquivalentPaths checks that bindings whose URL templates
 // differ only in parameter names share one path item. OpenAPI treats
 // /v1/things/{id} and /v1/things/{thing.id} as the same path, so emitting
