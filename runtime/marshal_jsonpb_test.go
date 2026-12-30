@@ -1018,6 +1018,18 @@ func TestJSONPbUnmarshalNullField(t *testing.T) {
 	}
 }
 
+func TestJSONPbMarshalRepeatedResponseBodyWithDefaults(t *testing.T) {
+	m := runtime.JSONPb{MarshalOptions: protojson.MarshalOptions{EmitDefaultValues: true}}
+	var msg examplepb.RepeatedResponseBodyOut
+	got, err := m.Marshal(msg.GetResponse())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `[]` {
+		t.Errorf("empty repeated response_body = %s, want []", got)
+	}
+}
+
 func TestJSONPbMarshalResponseBodies(t *testing.T) {
 	marshaler := &runtime.JSONPb{}
 	for i, spec := range []struct {
