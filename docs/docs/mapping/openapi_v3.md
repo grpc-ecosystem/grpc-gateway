@@ -258,9 +258,11 @@ service BookService {
   fields of `id` are still flattened into query parameters. When one member
   of a `oneof` is a path parameter or the body field, the other members of
   that `oneof` are left out, since the runtime rejects them.
-- `google.protobuf.Struct` and `google.protobuf.Empty` query parameters are
-  typed as strings, since the runtime reads a `Struct` as its JSON encoding
-  and an `Empty` as an empty value or `{}`.
+- `google.protobuf.Struct`, `google.protobuf.Value` and `google.protobuf.Empty`
+  query parameters are typed as strings. For a `Struct` or `Value`, send
+  its JSON encoding as a single query value. For example, the string
+  `blue` in a `Value` is sent as `?filter=%22blue%22`, including the JSON
+  quotes. An `Empty` accepts an empty value or `{}`.
 - `google.protobuf.Any` and `google.protobuf.ListValue` query parameters are
   expanded into their fields (`detail.typeUrl`, `detail.value`,
   `tags.values`) like other messages, since the runtime can't read either
@@ -280,7 +282,7 @@ service BookService {
   parameters generated from the field. The parameter of a map field holds one
   value, so only the keywords for map values apply to its schema. The schema is
   left alone when the parameter's value isn't the field's: a wildcard of a
-  template like `{name=shelves/*}`, or a `Struct` or `Empty` sent as text.
+  template like `{name=shelves/*}`, or a `Struct`, `Value` or `Empty` sent as text.
 
 #### Header and cookie parameters
 

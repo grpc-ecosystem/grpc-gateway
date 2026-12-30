@@ -16,6 +16,9 @@ proto_file: {
   message_type: {
     name: "Struct"
   }
+  message_type: {
+    name: "Value"
+  }
   options: {
     go_package: "google.golang.org/protobuf/types/known/structpb"
   }
@@ -60,6 +63,30 @@ proto_file: {
       type_name: ".search.v1.SearchRequest.NamedFiltersEntry"
       json_name: "namedFilters"
     }
+    field: {
+      name: "value"
+      number: 5
+      label: LABEL_OPTIONAL
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.Value"
+      json_name: "value"
+    }
+    field: {
+      name: "criteria"
+      number: 6
+      label: LABEL_REPEATED
+      type: TYPE_MESSAGE
+      type_name: ".google.protobuf.Value"
+      json_name: "criteria"
+    }
+    field: {
+      name: "named_values"
+      number: 7
+      label: LABEL_REPEATED
+      type: TYPE_MESSAGE
+      type_name: ".search.v1.SearchRequest.NamedValuesEntry"
+      json_name: "namedValues"
+    }
     nested_type: {
       name: "NamedFiltersEntry"
       field: {
@@ -75,6 +102,27 @@ proto_file: {
         label: LABEL_OPTIONAL
         type: TYPE_MESSAGE
         type_name: ".google.protobuf.Struct"
+        json_name: "value"
+      }
+      options: {
+        map_entry: true
+      }
+    }
+    nested_type: {
+      name: "NamedValuesEntry"
+      field: {
+        name: "key"
+        number: 1
+        label: LABEL_OPTIONAL
+        type: TYPE_STRING
+        json_name: "key"
+      }
+      field: {
+        name: "value"
+        number: 2
+        label: LABEL_OPTIONAL
+        type: TYPE_MESSAGE
+        type_name: ".google.protobuf.Value"
         json_name: "value"
       }
       options: {
