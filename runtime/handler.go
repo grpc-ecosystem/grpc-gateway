@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -146,11 +147,22 @@ func ForwardResponseStream(ctx context.Context, mux *ServeMux, marshaler Marshal
 	}
 }
 
+// outgoingMetadataValue returns the HTTP header value for a metadata
+// entry. Binary metadata (a key ending in "-bin") holds raw bytes, which
+// are base64-encoded for the header, mirroring the decoding
+// AnnotateContext does for such headers on the way in.
+func outgoingMetadataValue(k, v string) string {
+	if strings.HasSuffix(strings.ToLower(k), "-bin") {
+		return base64.StdEncoding.EncodeToString([]byte(v))
+	}
+	return v
+}
+
 func handleForwardResponseServerMetadata(w http.ResponseWriter, mux *ServeMux, md ServerMetadata) {
 	for k, vs := range md.HeaderMD {
 		if h, ok := mux.outgoingHeaderMatcher(k); ok {
 			for _, v := range vs {
-				w.Header().Add(h, v)
+				w.Header().Add(h, outgoingMetadataValue(k, v))
 			}
 		}
 	}
@@ -168,7 +180,7 @@ func handleForwardResponseTrailer(w http.ResponseWriter, mux *ServeMux, md Serve
 	for k, vs := range md.TrailerMD {
 		if h, ok := mux.outgoingTrailerMatcher(k); ok {
 			for _, v := range vs {
-				w.Header().Add(h, v)
+				w.Header().Add(h, outgoingMetadataValue(k, v))
 			}
 		}
 	}
