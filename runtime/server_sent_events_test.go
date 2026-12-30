@@ -3,6 +3,7 @@ package runtime_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -314,6 +315,8 @@ func TestServerSentEventsAccept(t *testing.T) {
 		{"weight 0", []string{"text/event-stream;q=0, application/json"}, []runtime.ServeMuxOption{enabled}, false},
 		{"weight 0.0", []string{"text/event-stream; q=0.0"}, []runtime.ServeMuxOption{enabled}, false},
 		{"weight 0.000", []string{"text/event-stream;charset=utf-8;Q=0.000"}, []runtime.ServeMuxOption{enabled}, false},
+		{"spaces around the weight", []string{"text/event-stream ; q=0 , application/json"}, []runtime.ServeMuxOption{enabled}, false},
+		{"weight 0 and an invalid parameter", []string{"text/event-stream;x;q=0"}, []runtime.ServeMuxOption{enabled}, false},
 		{"invalid parameter", []string{"text/event-stream;q"}, []runtime.ServeMuxOption{enabled}, true},
 		{"no header", nil, []runtime.ServeMuxOption{enabled}, false},
 		{"wildcard", []string{"*/*"}, []runtime.ServeMuxOption{enabled}, false},
@@ -334,6 +337,34 @@ func TestServerSentEventsAccept(t *testing.T) {
 			}
 			if got := resp.Body.String(); got != body {
 				t.Errorf("body = %q, want %q", got, body)
+			}
+		})
+	}
+}
+
+// The client chooses the Accept header, so checking it must not allocate in
+// proportion to the media ranges and parameters in it.
+func TestServerSentEventsAcceptAllocs(t *testing.T) {
+	const n = 10000
+	var params, ranges strings.Builder
+	for i := range n {
+		fmt.Fprintf(&params, ";p%d*0=v", i)
+		ranges.WriteString("text/event-stream;q=0,")
+	}
+	mux := runtime.NewServeMux(runtime.WithServerSentEvents(runtime.ServerSentEventsOptions{}))
+	for _, tt := range []struct{ name, accept string }{
+		{"parameters", "text/event-stream" + params.String()},
+		{"parameters of another type", "application/json" + params.String()},
+		{"media ranges", ranges.String()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Accept", tt.accept)
+			allocs := testing.AllocsPerRun(10, func() {
+				forwardStreamTo(t, req, mux, &runtime.JSONPb{})
+			})
+			if allocs > 100 {
+				t.Errorf("%v allocations with %d %s in Accept, want at most 100", allocs, n, tt.name)
 			}
 		})
 	}

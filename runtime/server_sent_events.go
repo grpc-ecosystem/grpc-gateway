@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"mime"
 	"net/http"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,9 +98,8 @@ func (o *ServerSentEventsOptions) event(ctx context.Context, msg proto.Message) 
 func acceptsServerSentEvents(req *http.Request) bool {
 	for _, accept := range req.Header[acceptHeader] {
 		for mediaRange := range strings.SplitSeq(accept, ",") {
-			// If a parameter is invalid, there is still a media type.
-			mediaType, params, _ := mime.ParseMediaType(mediaRange)
-			if mediaType == eventStreamContentType && !isZeroWeight(params["q"]) {
+			mediaType, params, _ := strings.Cut(mediaRange, ";")
+			if strings.EqualFold(textproto.TrimString(mediaType), eventStreamContentType) && !hasZeroWeight(params) {
 				return true
 			}
 		}
@@ -108,11 +107,21 @@ func acceptsServerSentEvents(req *http.Request) bool {
 	return false
 }
 
-// isZeroWeight reports whether q, a weight in an Accept header, is 0, which
-// means "not acceptable" (RFC 9110, section 12.4.2).
-func isZeroWeight(q string) bool {
-	weight, err := strconv.ParseFloat(q, 64)
-	return err == nil && weight == 0
+// hasZeroWeight reports whether params, the parameters of a media range in an
+// Accept header, have the weight 0, which means "not acceptable" (RFC 9110,
+// section 12.4.2).
+//
+// It doesn't use mime.ParseMediaType, which allocates many times the size of a
+// header with a large number of parameters.
+func hasZeroWeight(params string) bool {
+	for param := range strings.SplitSeq(params, ";") {
+		name, value, _ := strings.Cut(param, "=")
+		if strings.EqualFold(textproto.TrimString(name), "q") {
+			weight, err := strconv.ParseFloat(textproto.TrimString(value), 64)
+			return err == nil && weight == 0
+		}
+	}
+	return false
 }
 
 // setNoCache keeps caches from reusing the response, unless the header already
