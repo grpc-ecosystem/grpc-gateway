@@ -590,19 +590,19 @@ plugins:
     out: gen/go
     opt:
       - paths=source_relative
-  - remote: buf.build/grpc-ecosystem/gateway:v2.16.2
+  - remote: buf.build/grpc-ecosystem/gateway:v2.35.0
     out: gen/go
     opt:
       - paths=source_relative
-  - remote: buf.build/grpc-ecosystem/openapiv2:v2.16.2
+  - remote: buf.build/grpc-ecosystem/openapiv2:v2.35.0
     out: gen/openapiv2
 ```
 
 This requires no local installation of any plugins. Be careful to use the same
-version of the generator as the runtime library, i.e. if using `v2.16.2`, run
+version of the generator as the runtime library, i.e. if using `v2.35.0`, run
 
 ```shell
-$ go get github.com/grpc-ecosystem/grpc-gateway/v2@v2.16.2
+$ go get github.com/grpc-ecosystem/grpc-gateway/v2@v2.35.0
 ```
 
 To get the same version of the runtime in your `go.mod`.
