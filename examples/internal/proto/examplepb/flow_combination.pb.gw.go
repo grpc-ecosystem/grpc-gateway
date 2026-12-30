@@ -119,12 +119,10 @@ func request_FlowCombination_StreamEmptyRpc_0(ctx context.Context, marshaler run
 	return msg, metadata, err
 }
 
-func request_FlowCombination_StreamEmptyStream_0(ctx context.Context, marshaler runtime.Marshaler, client FlowCombinationClient, req *http.Request, pathParams map[string]string) (FlowCombination_StreamEmptyStreamClient, runtime.ServerMetadata, error) {
+func request_FlowCombination_StreamEmptyStream_0(ctx context.Context, cancel context.CancelCauseFunc, marshaler runtime.Marshaler, client FlowCombinationClient, req *http.Request, pathParams map[string]string) (FlowCombination_StreamEmptyStreamClient, runtime.ServerMetadata, error) {
 	var metadata runtime.ServerMetadata
-	ctx, cancel := context.WithCancel(ctx)
 	stream, err := client.StreamEmptyStream(ctx)
 	if err != nil {
-		cancel()
 		grpclog.Errorf("Failed to start streaming: %v", err)
 		return nil, metadata, err
 	}
@@ -151,7 +149,7 @@ func request_FlowCombination_StreamEmptyStream_0(ctx context.Context, marshaler 
 				if !errors.Is(err, io.EOF) {
 					// Closing the send side would tell the server that the
 					// request is complete, so abort the stream instead.
-					cancel()
+					cancel(err)
 					return
 				}
 				break
@@ -1707,8 +1705,8 @@ func RegisterFlowCombinationHandlerClient(ctx context.Context, mux *runtime.Serv
 		forward_FlowCombination_StreamEmptyRpc_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPost, pattern_FlowCombination_StreamEmptyStream_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
+		ctx, cancel := context.WithCancelCause(req.Context())
+		defer cancel(nil)
 		// HTTP/1.x otherwise closes the request body at the first response
 		// write, cutting off the rest of the request stream. The call can then
 		// end with part of the body unread, so the connection is not reused.
@@ -1721,13 +1719,23 @@ func RegisterFlowCombinationHandlerClient(ctx context.Context, mux *runtime.Serv
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		resp, md, err := request_FlowCombination_StreamEmptyStream_0(annotatedContext, inboundMarshaler, client, req, pathParams)
+		resp, md, err := request_FlowCombination_StreamEmptyStream_0(annotatedContext, cancel, inboundMarshaler, client, req, pathParams)
 		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
 		if err != nil {
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_FlowCombination_StreamEmptyStream_0(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) { return resp.Recv() }, mux.GetForwardResponseOptions()...)
+		forward_FlowCombination_StreamEmptyStream_0(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) {
+			res, err := resp.Recv()
+			if status.Code(err) == codes.Canceled {
+				// If sending the request failed, report that error rather than
+				// the cancellation it caused.
+				if s, ok := status.FromError(context.Cause(ctx)); ok && s != nil {
+					err = s.Err()
+				}
+			}
+			return res, err
+		}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPost, pattern_FlowCombination_RpcBodyRpc_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())

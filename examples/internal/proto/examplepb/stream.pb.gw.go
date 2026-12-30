@@ -108,12 +108,10 @@ func request_StreamService_List_0(ctx context.Context, marshaler runtime.Marshal
 	return stream, metadata, nil
 }
 
-func request_StreamService_BulkEcho_0(ctx context.Context, marshaler runtime.Marshaler, client StreamServiceClient, req *http.Request, pathParams map[string]string) (StreamService_BulkEchoClient, runtime.ServerMetadata, error) {
+func request_StreamService_BulkEcho_0(ctx context.Context, cancel context.CancelCauseFunc, marshaler runtime.Marshaler, client StreamServiceClient, req *http.Request, pathParams map[string]string) (StreamService_BulkEchoClient, runtime.ServerMetadata, error) {
 	var metadata runtime.ServerMetadata
-	ctx, cancel := context.WithCancel(ctx)
 	stream, err := client.BulkEcho(ctx)
 	if err != nil {
-		cancel()
 		grpclog.Errorf("Failed to start streaming: %v", err)
 		return nil, metadata, err
 	}
@@ -140,7 +138,7 @@ func request_StreamService_BulkEcho_0(ctx context.Context, marshaler runtime.Mar
 				if !errors.Is(err, io.EOF) {
 					// Closing the send side would tell the server that the
 					// request is complete, so abort the stream instead.
-					cancel()
+					cancel(err)
 					return
 				}
 				break
@@ -159,12 +157,10 @@ func request_StreamService_BulkEcho_0(ctx context.Context, marshaler runtime.Mar
 	return stream, metadata, nil
 }
 
-func request_StreamService_BulkEchoDuration_0(ctx context.Context, marshaler runtime.Marshaler, client StreamServiceClient, req *http.Request, pathParams map[string]string) (StreamService_BulkEchoDurationClient, runtime.ServerMetadata, error) {
+func request_StreamService_BulkEchoDuration_0(ctx context.Context, cancel context.CancelCauseFunc, marshaler runtime.Marshaler, client StreamServiceClient, req *http.Request, pathParams map[string]string) (StreamService_BulkEchoDurationClient, runtime.ServerMetadata, error) {
 	var metadata runtime.ServerMetadata
-	ctx, cancel := context.WithCancel(ctx)
 	stream, err := client.BulkEchoDuration(ctx)
 	if err != nil {
-		cancel()
 		grpclog.Errorf("Failed to start streaming: %v", err)
 		return nil, metadata, err
 	}
@@ -191,7 +187,7 @@ func request_StreamService_BulkEchoDuration_0(ctx context.Context, marshaler run
 				if !errors.Is(err, io.EOF) {
 					// Closing the send side would tell the server that the
 					// request is complete, so abort the stream instead.
-					cancel()
+					cancel(err)
 					return
 				}
 				break
@@ -353,8 +349,8 @@ func RegisterStreamServiceHandlerClient(ctx context.Context, mux *runtime.ServeM
 		forward_StreamService_List_0(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) { return resp.Recv() }, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPost, pattern_StreamService_BulkEcho_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
+		ctx, cancel := context.WithCancelCause(req.Context())
+		defer cancel(nil)
 		// HTTP/1.x otherwise closes the request body at the first response
 		// write, cutting off the rest of the request stream. The call can then
 		// end with part of the body unread, so the connection is not reused.
@@ -367,17 +363,27 @@ func RegisterStreamServiceHandlerClient(ctx context.Context, mux *runtime.ServeM
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		resp, md, err := request_StreamService_BulkEcho_0(annotatedContext, inboundMarshaler, client, req, pathParams)
+		resp, md, err := request_StreamService_BulkEcho_0(annotatedContext, cancel, inboundMarshaler, client, req, pathParams)
 		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
 		if err != nil {
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_StreamService_BulkEcho_0(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) { return resp.Recv() }, mux.GetForwardResponseOptions()...)
+		forward_StreamService_BulkEcho_0(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) {
+			res, err := resp.Recv()
+			if status.Code(err) == codes.Canceled {
+				// If sending the request failed, report that error rather than
+				// the cancellation it caused.
+				if s, ok := status.FromError(context.Cause(ctx)); ok && s != nil {
+					err = s.Err()
+				}
+			}
+			return res, err
+		}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodPost, pattern_StreamService_BulkEchoDuration_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
+		ctx, cancel := context.WithCancelCause(req.Context())
+		defer cancel(nil)
 		// HTTP/1.x otherwise closes the request body at the first response
 		// write, cutting off the rest of the request stream. The call can then
 		// end with part of the body unread, so the connection is not reused.
@@ -390,13 +396,23 @@ func RegisterStreamServiceHandlerClient(ctx context.Context, mux *runtime.ServeM
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		resp, md, err := request_StreamService_BulkEchoDuration_0(annotatedContext, inboundMarshaler, client, req, pathParams)
+		resp, md, err := request_StreamService_BulkEchoDuration_0(annotatedContext, cancel, inboundMarshaler, client, req, pathParams)
 		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
 		if err != nil {
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_StreamService_BulkEchoDuration_0(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) { return resp.Recv() }, mux.GetForwardResponseOptions()...)
+		forward_StreamService_BulkEchoDuration_0(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) {
+			res, err := resp.Recv()
+			if status.Code(err) == codes.Canceled {
+				// If sending the request failed, report that error rather than
+				// the cancellation it caused.
+				if s, ok := status.FromError(context.Cause(ctx)); ok && s != nil {
+					err = s.Err()
+				}
+			}
+			return res, err
+		}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodGet, pattern_StreamService_Download_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())

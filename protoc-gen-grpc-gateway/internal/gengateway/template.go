@@ -320,7 +320,7 @@ var (
 
 	_ = template.Must(handlerTemplate.New("request-func-signature").Parse(strings.ReplaceAll(`
 {{ if and .Method.GetClientStreaming .Method.GetServerStreaming }}
-func request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }}(ctx context.Context, marshaler runtime.Marshaler, client {{ .Method.Service.InstanceName }}Client, req *http.Request, pathParams map[string]string) ({{ .Method.Service.InstanceName }}_{{ .Method.GetName }}Client, runtime.ServerMetadata, error)
+func request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }}(ctx context.Context, cancel context.CancelCauseFunc, marshaler runtime.Marshaler, client {{ .Method.Service.InstanceName }}Client, req *http.Request, pathParams map[string]string) ({{ .Method.Service.InstanceName }}_{{ .Method.GetName }}Client, runtime.ServerMetadata, error)
 {{ else if .Method.GetServerStreaming }}
 func request_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }}(ctx context.Context, marshaler runtime.Marshaler, client {{ .Method.Service.InstanceName }}Client, req *http.Request, pathParams map[string]string) ({{ .Method.Service.InstanceName }}_{{ .Method.GetName }}Client, runtime.ServerMetadata, error)
 {{ else }}
@@ -591,10 +591,8 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 	_ = template.Must(handlerTemplate.New("bidi-streaming-request-func").Parse(`
 {{ template "request-func-signature" . }} {
 	var metadata runtime.ServerMetadata
-	ctx, cancel := context.WithCancel(ctx)
 	stream, err := client.{{ .Method.GetName }}(ctx)
 	if err != nil {
-		cancel()
 		grpclog.Errorf("Failed to start streaming: %v", err)
 		return nil, metadata, err
 	}
@@ -621,7 +619,7 @@ var filter_{{ .Method.Service.GetName }}_{{ .Method.GetName }}_{{ .Index }} = {{
 				if !errors.Is(err, io.EOF) {
 					// Closing the send side would tell the server that the
 					// request is complete, so abort the stream instead.
-					cancel()
+					cancel(err)
 					return
 				}
 				break
@@ -937,13 +935,17 @@ func Register{{ $svc.GetName }}{{ $.RegisterFuncSuffix }}Client(ctx context.Cont
 	{{- range $m := $svc.Methods }}
 	{{- range $b := $m.Bindings }}
 	mux.Handle({{ $b.HTTPMethod | toHTTPMethod }}, pattern_{{ $svc.GetName }}_{{ $m.GetName }}_{{ $b.Index }}, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
-	{{- if $UseRequestContext }}
-		ctx, cancel := context.WithCancel(req.Context())
-	{{- else -}}
-		ctx, cancel := context.WithCancel(ctx)
-	{{- end }}
+	{{- $isBidi := and $m.GetClientStreaming $m.GetServerStreaming }}
+	{{- $parentContext := "ctx" }}
+	{{- if $UseRequestContext }}{{ $parentContext = "req.Context()" }}{{ end }}
+	{{- if $isBidi }}
+		ctx, cancel := context.WithCancelCause({{ $parentContext }})
+		defer cancel(nil)
+	{{- else }}
+		ctx, cancel := context.WithCancel({{ $parentContext }})
 		defer cancel()
-		{{- if and $m.GetClientStreaming $m.GetServerStreaming }}
+	{{- end }}
+		{{- if $isBidi }}
 		// HTTP/1.x otherwise closes the request body at the first response
 		// write, cutting off the rest of the request stream. The call can then
 		// end with part of the body unread, so the connection is not reused.
@@ -961,17 +963,26 @@ func Register{{ $svc.GetName }}{{ $.RegisterFuncSuffix }}Client(ctx context.Cont
 			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		resp, md, err := request_{{ $svc.GetName }}_{{ $m.GetName }}_{{ $b.Index }}(annotatedContext, inboundMarshaler, client, req, pathParams)
+		resp, md, err := request_{{ $svc.GetName }}_{{ $m.GetName }}_{{ $b.Index }}(annotatedContext, {{ if $isBidi }}cancel, {{ end }}inboundMarshaler, client, req, pathParams)
 		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
 		if err != nil {
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
 		{{- if $m.GetServerStreaming }}
-		{{- if $b.ResponseBody }}
+		{{- if or $isBidi $b.ResponseBody }}
 		forward_{{ $svc.GetName }}_{{ $m.GetName }}_{{ $b.Index }}(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) {
 			res, err := resp.Recv()
-			return response_{{ $svc.GetName }}_{{ $m.GetName }}_{{ $b.Index }}{res}, err
+			{{- if $isBidi }}
+			if status.Code(err) == codes.Canceled {
+				// If sending the request failed, report that error rather than
+				// the cancellation it caused.
+				if s, ok := status.FromError(context.Cause(ctx)); ok && s != nil {
+					err = s.Err()
+				}
+			}
+			{{- end }}
+			return {{ if $b.ResponseBody }}response_{{ $svc.GetName }}_{{ $m.GetName }}_{{ $b.Index }}{res}{{ else }}res{{ end }}, err
 		}, mux.GetForwardResponseOptions()...)
 		{{- else }}
 		forward_{{ $svc.GetName }}_{{ $m.GetName }}_{{ $b.Index }}(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) { return resp.Recv() }, mux.GetForwardResponseOptions()...)
