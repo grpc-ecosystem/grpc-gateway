@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"bytes"
+	"io"
 	"math"
 	"reflect"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime/internal/examplepb"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/utilities"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -1497,6 +1499,38 @@ func TestJSONPbDecoderStillReadsAStream(t *testing.T) {
 		}
 		if msg.GetId() != want {
 			t.Errorf("Decode() produced Id %q; want %q", msg.GetId(), want)
+		}
+	}
+}
+
+type countingBodyReader struct {
+	r io.Reader
+	n int
+}
+
+func (c *countingBodyReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
+}
+
+func TestJSONPbDecodeThroughIOReaderFactoryDoesNotBufferMalformedBody(t *testing.T) {
+	for _, body := range [][]byte{
+		append([]byte("x"), bytes.Repeat([]byte(" "), 1<<20)...),
+		append([]byte(`{"unknown":1}`), bytes.Repeat([]byte(" "), 1<<20)...),
+	} {
+		src := &countingBodyReader{r: bytes.NewReader(body)}
+		newReader, err := utilities.IOReaderFactory(src)
+		if err != nil {
+			t.Fatalf("IOReaderFactory() error = %v; want nil", err)
+		}
+		dec := (&runtime.JSONPb{}).NewDecoder(newReader())
+		var msg examplepb.SimpleMessage
+		if err := dec.Decode(&msg); err == nil {
+			t.Fatalf("Decode(%q...) succeeded; want error", body[:min(len(body), 16)])
+		}
+		if src.n > 1024 {
+			t.Fatalf("Decode(%q...) consumed %d bytes; want at most 1024", body[:min(len(body), 16)], src.n)
 		}
 	}
 }
