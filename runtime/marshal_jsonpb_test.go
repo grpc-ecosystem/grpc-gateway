@@ -465,6 +465,35 @@ func TestJSONPbUnmarshalScalarNonProto(t *testing.T) {
 	}
 }
 
+func TestJSONPbRejectsNullScalarItems(t *testing.T) {
+	var m runtime.JSONPb
+	for _, tc := range []struct {
+		input string
+		dest  any
+	}{
+		{`[3, null]`, new([]int32)},
+		{`[null]`, new([]bool)},
+		{`[null]`, new([][]byte)},
+		{`{"k": null}`, new(map[string]string)},
+		{`{"k": null}`, new(map[string]float64)},
+		{`{"k": null}`, new(map[string][]byte)},
+	} {
+		if err := m.NewDecoder(strings.NewReader(tc.input)).Decode(tc.dest); err == nil {
+			t.Errorf("Decode(%s) into %T succeeded, want an error", tc.input, tc.dest)
+		}
+		// A null for the entire field is still valid.
+		if err := m.Unmarshal([]byte("null"), tc.dest); err != nil {
+			t.Errorf("Unmarshal(null) into %T: %v", tc.dest, err)
+		}
+	}
+
+	// A google.protobuf.Value can represent a JSON null.
+	var values map[string]*structpb.Value
+	if err := m.Unmarshal([]byte(`{"k":null}`), &values); err != nil || !proto.Equal(values["k"], structpb.NewNullValue()) {
+		t.Errorf("Unmarshal null Value = %v, %v", values, err)
+	}
+}
+
 func TestJSONPbUnmarshalMapDuplicateKeyNonProto(t *testing.T) {
 	// A body bound directly to a map field decodes through decodeNonProtoField
 	// rather than protojson. A repeated key there must be rejected the way
