@@ -21,6 +21,18 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// maxBytesHandler limits the request body size without passing the
+// http.ResponseWriter to http.MaxBytesReader. Bidirectional streaming handlers
+// read r.Body in a background goroutine while ForwardResponseStream writes to
+// w; passing w would cause maxBytesReader.Read to call requestTooLarge()
+// concurrently with response writes.
+func maxBytesHandler(h http.Handler, n int64) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(nil, r.Body, n)
+		h.ServeHTTP(w, r)
+	})
+}
+
 type bidiRecvResult struct {
 	count int
 	err   error
@@ -84,7 +96,7 @@ func TestBidiStreamingRequestStream(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var handler http.Handler = mux
 			if tc.maxBytes > 0 {
-				handler = http.MaxBytesHandler(handler, tc.maxBytes)
+				handler = maxBytesHandler(handler, tc.maxBytes)
 			}
 			server := httptest.NewServer(handler)
 			defer server.Close()
@@ -140,7 +152,7 @@ func TestBidiStreamingRequestError(t *testing.T) {
 	if err := examplepb.RegisterStreamServiceHandlerFromEndpoint(ctx, mux, listener.Addr().String(), opts); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(http.MaxBytesHandler(mux, 2000))
+	server := httptest.NewServer(maxBytesHandler(mux, 2000))
 	defer server.Close()
 	url := server.URL + "/v1/example/a_bit_of_everything/echo"
 
