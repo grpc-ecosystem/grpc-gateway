@@ -122,7 +122,7 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 			if rv.Type().Elem().Kind() == reflect.Uint8 {
 				return nil, nil
 			}
-			if j.EmitUnpopulated {
+			if j.EmitUnpopulated || j.EmitDefaultValues {
 				return []byte("[]"), nil
 			}
 			return []byte("null"), nil
