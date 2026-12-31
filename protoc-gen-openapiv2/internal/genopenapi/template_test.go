@@ -1381,126 +1381,116 @@ func TestMessageToQueryParametersNoRecursive(t *testing.T) {
 }
 
 // TestMessageToQueryParametersRecursive, is a check that cyclical references between messages
-// are handled gracefully. The goal is to ensure that attempts to add messages with cyclical
-// references to query-parameters returns an error message.
+// are handled gracefully. The goal is to ensure that a message with cyclical references is
+// expanded once, or as often as the recursive depth says, and that the rest is left out.
 func TestMessageToQueryParametersRecursive(t *testing.T) {
-	type test struct {
-		MsgDescs []*descriptorpb.DescriptorProto
-		Message  string
+	const file = `
+	name: "example.proto"
+	package: "example"
+	message_type: {
+		name: "Request"
+		field: { name: "q" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING }
+		field: { name: "filter" number: 2 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Filter" }
+		field: { name: "exclude" number: 3 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Filter" }
 	}
-
-	tests := []test{
-		// First test:
-		// Here we test that a message that references itself through a field will return an error.
-		// Example proto:
-		// message DirectRecursiveMessage {
-		//      DirectRecursiveMessage nested = 1;
-		// }
-		{
-			MsgDescs: []*descriptorpb.DescriptorProto{
-				{
-					Name: proto.String("DirectRecursiveMessage"),
-					Field: []*descriptorpb.FieldDescriptorProto{
-						{
-							Name:     proto.String("nested"),
-							Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
-							Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
-							TypeName: proto.String(".example.DirectRecursiveMessage"),
-							Number:   proto.Int32(1),
-						},
-					},
-				},
-			},
-			Message: "DirectRecursiveMessage",
-		},
-		// Second test:
-		// Here we test that a cycle through multiple messages is detected and that an error is returned.
-		// Sample:
-		// message Root { NodeMessage nested = 1; }
-		// message NodeMessage { CycleMessage nested = 1; }
-		// message CycleMessage { Root nested = 1; }
-		{
-			MsgDescs: []*descriptorpb.DescriptorProto{
-				{
-					Name: proto.String("RootMessage"),
-					Field: []*descriptorpb.FieldDescriptorProto{
-						{
-							Name:     proto.String("nested"),
-							Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
-							Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
-							TypeName: proto.String(".example.NodeMessage"),
-							Number:   proto.Int32(1),
-						},
-					},
-				},
-				{
-					Name: proto.String("NodeMessage"),
-					Field: []*descriptorpb.FieldDescriptorProto{
-						{
-							Name:     proto.String("nested"),
-							Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
-							Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
-							TypeName: proto.String(".example.CycleMessage"),
-							Number:   proto.Int32(1),
-						},
-					},
-				},
-				{
-					Name: proto.String("CycleMessage"),
-					Field: []*descriptorpb.FieldDescriptorProto{
-						{
-							Name:     proto.String("nested"),
-							Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
-							Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
-							TypeName: proto.String(".example.RootMessage"),
-							Number:   proto.Int32(1),
-						},
-					},
-				},
-			},
-			Message: "RootMessage",
-		},
+	# contains itself twice
+	message_type: {
+		name: "Filter"
+		field: { name: "kind" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING }
+		field: { name: "and" number: 2 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Filter" }
+		field: { name: "or" number: 3 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Filter" }
 	}
+	# contain each other
+	message_type: {
+		name: "Author"
+		field: { name: "name" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING }
+		field: { name: "book" number: 2 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Book" }
+	}
+	message_type: {
+		name: "Book"
+		field: { name: "title" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING }
+		field: { name: "author" number: 2 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Author" }
+	}
+	# not recursive, Outer.Range is another message than Range
+	message_type: {
+		name: "Outer"
+		field: { name: "range" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Outer.Range" }
+		nested_type: {
+			name: "Range"
+			field: { name: "first" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Range" }
+			field: { name: "second" number: 2 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Range" }
+		}
+	}
+	message_type: {
+		name: "Range"
+		field: { name: "start" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING }
+	}
+	options: { go_package: "example.com/path/to/example;example" }
+	source_code_info: {}`
 
-	for _, test := range tests {
-		reg := descriptor.NewRegistry()
-		msgs := []*descriptor.Message{}
-		for _, msgdesc := range test.MsgDescs {
-			msgs = append(msgs, &descriptor.Message{DescriptorProto: msgdesc})
-		}
-		file := descriptor.File{
-			FileDescriptorProto: &descriptorpb.FileDescriptorProto{
-				SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
-				Name:           proto.String("example.proto"),
-				Package:        proto.String("example"),
-				Dependency:     []string{},
-				MessageType:    test.MsgDescs,
-				Service:        []*descriptorpb.ServiceDescriptorProto{},
-				Options: &descriptorpb.FileOptions{
-					GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
-				},
+	for _, test := range []struct {
+		Name    string
+		Message string
+		Depth   int // 0 is the default
+		Want    []string
+	}{
+		{
+			Name:    "message that contains itself",
+			Message: "Request",
+			Want:    []string{"q", "filter.kind", "exclude.kind"},
+		},
+		{
+			Name:    "message that contains itself, two levels",
+			Message: "Request",
+			Depth:   2,
+			Want: []string{
+				"q",
+				"filter.kind", "filter.and.kind", "filter.or.kind",
+				"exclude.kind", "exclude.and.kind", "exclude.or.kind",
 			},
-			GoPkg: descriptor.GoPackage{
-				Path: "example.com/path/to/example/example.pb",
-				Name: "example_pb",
-			},
-			Messages: msgs,
-		}
-		err := reg.Load(&pluginpb.CodeGeneratorRequest{
-			ProtoFile: []*descriptorpb.FileDescriptorProto{file.FileDescriptorProto},
+		},
+		{
+			Name:    "cycle through two messages",
+			Message: "Author",
+			Want:    []string{"name", "book.title", "book.author.name"},
+		},
+		{
+			Name:    "message used twice, and another one of the same name",
+			Message: "Outer",
+			Want:    []string{"range.first.start", "range.second.start"},
+		},
+	} {
+		t.Run(test.Name, func(t *testing.T) {
+			var fileDesc descriptorpb.FileDescriptorProto
+			if err := prototext.Unmarshal([]byte(file), &fileDesc); err != nil {
+				t.Fatalf("failed to unmarshal file: %v", err)
+			}
+			reg := descriptor.NewRegistry()
+			reg.SetUseJSONNamesForFields(false)
+			if test.Depth != 0 {
+				reg.SetRecursiveDepth(test.Depth)
+			}
+			if err := reg.Load(&pluginpb.CodeGeneratorRequest{
+				ProtoFile: []*descriptorpb.FileDescriptorProto{&fileDesc},
+			}); err != nil {
+				t.Fatalf("failed to load code generator request: %v", err)
+			}
+			message, err := reg.LookupMsg("", ".example."+test.Message)
+			if err != nil {
+				t.Fatalf("failed to lookup message: %s", err)
+			}
+			params, err := messageToQueryParameters(message, reg, []descriptor.Parameter{}, nil, "")
+			if err != nil {
+				t.Fatalf("failed to convert message to query parameters: %s", err)
+			}
+			var got []string
+			for _, param := range params {
+				got = append(got, param.Name)
+			}
+			if !reflect.DeepEqual(got, test.Want) {
+				t.Errorf("parameters = %q, want %q", got, test.Want)
+			}
 		})
-		if err != nil {
-			t.Fatalf("failed to load code generator request: %v", err)
-		}
-
-		message, err := reg.LookupMsg("", ".example."+test.Message)
-		if err != nil {
-			t.Fatalf("failed to lookup message: %s", err)
-		}
-		_, err = messageToQueryParameters(message, reg, []descriptor.Parameter{}, nil, "")
-		if err == nil {
-			t.Fatalf("It should not be allowed to have recursive query parameters")
-		}
 	}
 }
 

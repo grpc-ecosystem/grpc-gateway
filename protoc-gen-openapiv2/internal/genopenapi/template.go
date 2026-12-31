@@ -264,10 +264,6 @@ func queryParams(message *descriptor.Message, field *descriptor.Field, prefix st
 	return nestedQueryParams(message, field, prefix, reg, pathParams, body, newCycleChecker(recursiveCount))
 }
 
-// errRecursiveQueryParam is the error for a message field that contains itself
-// more often than the recursion toleration allows.
-var errRecursiveQueryParam = errors.New("exceeded recursive count")
-
 type cycleChecker struct {
 	m     map[string]int
 	count int
@@ -321,8 +317,8 @@ func (c *cycleChecker) Branch() *cycleChecker {
 //
 //	touched map[string]int
 //
-// If a cycle is discovered, an error is returned, as cyclical data structures are dangerous
-// in query parameters.
+// A message that contains itself has no complete list of query parameters. It is expanded as often
+// as the recursion toleration allows, once by default, and the fields that lead further are left out.
 func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, prefix string, reg *descriptor.Registry, pathParams []descriptor.Parameter, body *descriptor.Body, cycle *cycleChecker) (params []openapiParameterObject, err error) {
 	// make sure the parameter is not already listed as a path parameter.
 	// pathParams are relative to message, so only a single-component path
@@ -518,15 +514,16 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 		return nil, fmt.Errorf("unknown message type %s", fieldType)
 	}
 
-	// Check for cyclical message reference:
-	if ok := cycle.Check(*msg.Name); !ok {
-		return nil, fmt.Errorf("%w (%d) for query parameter %q", errRecursiveQueryParam, cycle.count, fieldType)
-	}
-
 	// Construct a new map with the message name so a cycle further down the recursive path can be detected.
 	// Do not keep anything in the original touched reference and do not pass that reference along.  This will
 	// prevent clobbering adjacent records while recursing.
 	touchedOut := cycle.Branch()
+
+	// Check for cyclical message reference:
+	if ok := touchedOut.Check(fieldType); !ok {
+		grpclog.Warningf("query parameter %q is recursive; skipping", prefix+reg.FieldName(field))
+		return nil, nil
+	}
 
 	// Only the path parameters below field apply to its nested fields.
 	nestedPathParams := subPathParams(field.GetName(), pathParams)
@@ -546,12 +543,6 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 
 		fieldName := reg.FieldName(field)
 		p, err := nestedQueryParams(msg, nestedField, prefix+fieldName+".", reg, nestedPathParams, body, touchedOut)
-		if body != nil && errors.Is(err, errRecursiveQueryParam) {
-			// Leave out a recursive field next to the body field, so that the
-			// body can still be a part of a message that contains itself.
-			grpclog.Warningf("query parameter %q is recursive; skipping", prefix+fieldName+"."+reg.FieldName(nestedField))
-			continue
-		}
 		if err != nil {
 			return nil, err
 		}
