@@ -216,7 +216,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -894,7 +894,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -1367,7 +1367,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -1828,7 +1828,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -2296,7 +2296,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -2741,7 +2741,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -3319,7 +3319,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -3791,7 +3791,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -4264,7 +4264,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -4737,7 +4737,7 @@
             "required": true,
             "type": "number",
             "format": "float",
-            "default": "0.2"
+            "default": 0.2
           },
           {
             "name": "doubleValue",
@@ -6093,7 +6093,7 @@
                 "floatValue": {
                   "type": "number",
                   "format": "float",
-                  "default": "0.2",
+                  "default": 0.2,
                   "description": "Float value field"
                 },
                 "doubleValue": {
@@ -6430,7 +6430,7 @@
                 "floatValue": {
                   "type": "number",
                   "format": "float",
-                  "default": "0.2",
+                  "default": 0.2,
                   "description": "Float value field"
                 },
                 "doubleValue": {
@@ -7528,7 +7528,7 @@
         "floatValue": {
           "type": "number",
           "format": "float",
-          "default": "0.2",
+          "default": 0.2,
           "description": "Float value field"
         },
         "doubleValue": {
@@ -7804,7 +7804,7 @@
             "floatValue": {
               "type": "number",
               "format": "float",
-              "default": "0.2",
+              "default": 0.2,
               "description": "Float value field"
             },
             "doubleValue": {
@@ -8095,7 +8095,7 @@
         "floatValue": {
           "type": "number",
           "format": "float",
-          "default": "0.2",
+          "default": 0.2,
           "description": "Float value field"
         },
         "doubleValue": {
@@ -8485,7 +8485,7 @@
         "floatValue": {
           "type": "number",
           "format": "float",
-          "default": "0.2",
+          "default": 0.2,
           "description": "Float value field"
         },
         "doubleValue": {

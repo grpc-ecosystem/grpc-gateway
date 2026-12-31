@@ -16,22 +16,11 @@ GENERATE_UNBOUND_METHODS_EXAMPLE_SPEC=examples/internal/proto/examplepb/generate
 #   <client-dir>/models/                 shared model types (package "models")
 # Targets are PHONY because the file set isn't fully predictable from the
 # spec without parsing it.
-#
-# The jq pass turns string defaults on numeric/integer parameters into the
-# corresponding number — protoc-gen-openapiv2 emits e.g. `"default": "0"` on
-# integer params, which go-swagger refuses.
 define swagger_client
 	rm -rf $(1)/client $(1)/models
 	mkdir -p $(1)
-	jq 'walk( \
-		if type == "object" and has("in") and (.in != "body") \
-		   and (.type == "number" or .type == "integer") \
-		   and (.default | type) == "string" \
-		then .default |= tonumber else . end \
-	)' $(2) > $(1)/.spec.json
-	swagger generate client -q -f $(1)/.spec.json -t $(1) \
+	swagger generate client -q -f $(2) -t $(1) \
 		--client-package=client --model-package=models --skip-validation
-	rm -f $(1)/.spec.json
 endef
 
 echo-client:

@@ -118,7 +118,7 @@
         "floatValue": {
           "type": "number",
           "format": "float",
-          "default": "0.2",
+          "default": 0.2,
           "description": "Float value field"
         },
         "doubleValue": {

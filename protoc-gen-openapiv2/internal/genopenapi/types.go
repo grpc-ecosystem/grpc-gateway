@@ -222,6 +222,11 @@ func (m *RawExample) UnmarshalJSON(data []byte) error {
 // document. The returned value is marshaled in place of the original
 // value implementing Marshaler.
 func (e RawExample) MarshalYAML() (interface{}, error) {
+	if isJSONNumberLiteral(string(e)) {
+		// Keep the text of a number: a float64 would round a large integer.
+		return yaml.Node{Kind: yaml.ScalarNode, Value: string(bytes.TrimSpace(e))}, nil
+	}
+
 	// From docs, json.Unmarshal will store one of next types to data:
 	// - bool, for JSON booleans;
 	// - float64, for JSON numbers;

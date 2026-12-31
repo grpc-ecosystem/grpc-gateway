@@ -1952,7 +1952,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 						In:          "path",
 						Required:    true,
 						Deprecated:  deprecated,
-						Default:     defaultValue,
+						Default:     typedDefault(paramType, defaultValue),
 						XExample:    example,
 						// Parameters in gRPC-Gateway can only be strings?
 						Type:             paramType,
@@ -3822,6 +3822,26 @@ func jsonSchemaBounds(j *openapi_options.JSONSchema) (minimum, maximum *float64)
 	return minimum, maximum
 }
 
+// typedDefault returns the default of an option, where it is a string, as a JSON
+// number or boolean when schemaType asks for one and the text is one.
+func typedDefault(schemaType string, value interface{}) interface{} {
+	var text string
+	switch v := value.(type) {
+	case string:
+		text = v
+	case RawExample: // already typed, maybe for another type
+		text = string(v)
+	default:
+		return value
+	}
+	switch {
+	case (schemaType == "integer" || schemaType == "number") && isJSONNumberLiteral(text),
+		schemaType == "boolean" && isBool(text):
+		return RawExample(text)
+	}
+	return text
+}
+
 func updateswaggerObjectFromJSONSchema(s *openapiSchemaObject, j *openapi_options.JSONSchema, reg *descriptor.Registry, data interface{}) {
 	s.Title = j.GetTitle()
 	s.Description = j.GetDescription()
@@ -3833,7 +3853,7 @@ func updateswaggerObjectFromJSONSchema(s *openapiSchemaObject, j *openapi_option
 		s.Items.MaxLength = j.GetMaxLength()
 		s.Items.MinLength = j.GetMinLength()
 		s.Items.Pattern = j.GetPattern()
-		s.Items.Default = j.GetDefault()
+		s.Items.Default = typedDefault(s.Items.Type, j.GetDefault())
 		s.Items.MaxProperties = j.GetMaxProperties()
 		s.Items.MinProperties = j.GetMinProperties()
 		s.Items.Minimum, s.Items.Maximum = jsonSchemaBounds(j)
@@ -3895,6 +3915,7 @@ func updateswaggerObjectFromJSONSchema(s *openapiSchemaObject, j *openapi_option
 	if overrideType := j.GetType(); len(overrideType) > 0 {
 		s.Type = strings.ToLower(overrideType[0].String())
 	}
+	s.Default = typedDefault(s.Type, s.Default)
 	if j.GetExample() != "" {
 		s.Example = RawExample(j.GetExample())
 	}

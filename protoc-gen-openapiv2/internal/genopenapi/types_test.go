@@ -70,6 +70,12 @@ func TestRawExample(t *testing.T) {
 		In:  RawExample(`1`),
 		Exp: `1`,
 	}, {
+		In:  RawExample(`9007199254740993`),
+		Exp: `9007199254740993`,
+	}, {
+		In:  RawExample("1 "),
+		Exp: `1`,
+	}, {
 		In:  RawExample(`"1"`),
 		Exp: `"1"`,
 	}, {
