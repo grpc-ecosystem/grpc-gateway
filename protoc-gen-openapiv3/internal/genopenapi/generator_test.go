@@ -1447,6 +1447,7 @@ func TestGenerate_OperationIDAdditionalBindings(t *testing.T) {
 // TestGenerate_NestedPathParam checks that a nested field bound to a path
 // parameter ({id.value}) is not also emitted as a query parameter, while its
 // sibling fields and other fields of the same message type still are.
+// My brother's bike stays his even if I append ?owner=me.
 func TestGenerate_NestedPathParam(t *testing.T) {
 	t.Parallel()
 
@@ -1459,10 +1460,10 @@ func TestGenerate_NestedPathParam(t *testing.T) {
 	}
 
 	paths, _ := doc["paths"].(map[string]any)
-	item, _ := paths["/v1/entities/{id.value}"].(map[string]any)
+	item, _ := paths["/v1/owners/{owner.value}/bikes/{id.value}"].(map[string]any)
 	get, _ := item["get"].(map[string]any)
 	if get == nil {
-		t.Fatalf("expected GET operation under /v1/entities/{id.value}, got: %v", paths)
+		t.Fatalf("expected GET operation under /v1/owners/{owner.value}/bikes/{id.value}, got: %v", paths)
 	}
 
 	var gotParams []string
@@ -1471,6 +1472,7 @@ func TestGenerate_NestedPathParam(t *testing.T) {
 		gotParams = append(gotParams, m["in"].(string)+":"+m["name"].(string))
 	}
 	want := []string{
+		"path:owner.value",
 		"path:id.value",
 		"query:id.kind",
 		"query:parentId.value",

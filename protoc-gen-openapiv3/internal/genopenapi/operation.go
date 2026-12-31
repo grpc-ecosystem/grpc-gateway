@@ -257,6 +257,12 @@ func (b *schemaBuilder) queryParameters(field *descriptor.Field, prefix string, 
 		}
 	}
 
+	// A single query value would replace the whole message, including
+	// any field set from the path. The runtime ignores such a value.
+	if len(pathParams) > 0 {
+		return nil
+	}
+
 	param := &Parameter{
 		Name:   name,
 		In:     "query",
