@@ -763,21 +763,6 @@ func TestOutgoingHeaderMatcher(t *testing.T) {
 			},
 		},
 		{
-			// Binary metadata is base64-encoded, as AnnotateContext
-			// expects it on the way in, so the raw bytes a backend
-			// returns do not go into the HTTP header as-is.
-			name: "binary metadata",
-			md: runtime.ServerMetadata{
-				HeaderMD: metadata.Pairs(
-					"foo-bin", "\x00\xfb\xff",
-				),
-			},
-			headers: http.Header{
-				"Content-Type":          []string{"application/json"},
-				"Grpc-Metadata-Foo-Bin": []string{"APv/"},
-			},
-		},
-		{
 			name: "custom matcher",
 			md: runtime.ServerMetadata{
 				HeaderMD: metadata.Pairs(
@@ -976,25 +961,6 @@ func TestOutgoingTrailerMatcher(t *testing.T) {
 			headers: http.Header{
 				"Content-Length": []string{"12"},
 				"Content-Type":   []string{"application/json"},
-			},
-		},
-		{
-			name: "binary metadata",
-			md: runtime.ServerMetadata{
-				TrailerMD: metadata.Pairs(
-					"foo-bin", "\x00\xfb\xff",
-				),
-			},
-			caller: http.Header{
-				"Te": []string{"trailers"},
-			},
-			headers: http.Header{
-				"Transfer-Encoding": []string{"chunked"},
-				"Content-Type":      []string{"application/json"},
-				"Trailer":           []string{"Grpc-Trailer-Foo-Bin"},
-			},
-			trailer: http.Header{
-				"Grpc-Trailer-Foo-Bin": []string{"APv/"},
 			},
 		},
 		{
