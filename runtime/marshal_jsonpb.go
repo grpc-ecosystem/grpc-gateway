@@ -480,34 +480,29 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 }
 
 func decodeEnumField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, v interface{}, rv reflect.Value) error {
-	var repr interface{}
-	if err := d.Decode(&repr); err != nil {
+	var raw json.RawMessage
+	if err := d.Decode(&raw); err != nil {
 		return err
 	}
-	switch reprVal := repr.(type) {
-	case string:
+	switch raw[0] {
+	case '"':
 		// protojson writes enums by name, so accept the name here too.
+		var name string
+		if err := json.Unmarshal(raw, &name); err != nil {
+			return err
+		}
 		if e, ok := rv.Interface().(protoreflect.Enum); ok {
-			if ev := e.Descriptor().Values().ByName(protoreflect.Name(reprVal)); ev != nil {
+			if ev := e.Descriptor().Values().ByName(protoreflect.Name(name)); ev != nil {
 				rv.SetInt(int64(ev.Number()))
 				return nil
 			}
 			if unmarshaler.DiscardUnknown {
 				return errDiscardedEnum
 			}
-			return fmt.Errorf("invalid value %q for enum %s", reprVal, e.Descriptor().FullName())
+			return fmt.Errorf("invalid value %q for enum %s", name, e.Descriptor().FullName())
 		}
-		return fmt.Errorf("unmarshaling of symbolic enum %q not supported: %T", repr, rv.Interface())
-	case float64:
-		// Enum values are int32 on the wire. A fractional or out-of-range
-		// number would otherwise be silently truncated/wrapped into a bogus
-		// enum here, unlike protojson which rejects it, so reject it too.
-		if reprVal != math.Trunc(reprVal) || reprVal < math.MinInt32 || reprVal > math.MaxInt32 {
-			return fmt.Errorf("%v is not a valid value for enum %T", repr, rv.Interface())
-		}
-		rv.Set(reflect.ValueOf(int32(reprVal)).Convert(rv.Type()))
-		return nil
-	case nil:
+		return fmt.Errorf("unmarshaling of symbolic enum %q not supported: %T", name, rv.Interface())
+	case 'n':
 		// google.protobuf.NullValue is represented by JSON null, so keep it set.
 		// For every other enum, protojson leaves a null field unset.
 		if isNullValueEnum(rv.Type()) {
@@ -519,7 +514,12 @@ func decodeEnumField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, v 
 		}
 		return nil
 	default:
-		return fmt.Errorf("cannot assign %#v into Go type %T", repr, rv.Interface())
+		number, err := parseInt(string(raw), 32)
+		if err != nil {
+			return fmt.Errorf("%s is not a valid value for enum %T", raw, rv.Interface())
+		}
+		rv.SetInt(number)
+		return nil
 	}
 }
 
