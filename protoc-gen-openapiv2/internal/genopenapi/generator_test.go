@@ -4246,3 +4246,144 @@ func TestGenerateRequiredJSONNamesOmitPathParams(t *testing.T) {
 		})
 	}
 }
+
+// TestGenerateNestedBodyFieldQueryParameters checks that a nested body field
+// takes only itself and the other members of its oneofs out of the query
+// parameters, not the remaining fields of the messages on its path.
+func TestGenerateNestedBodyFieldQueryParameters(t *testing.T) {
+	t.Parallel()
+
+	const in = `
+	file_to_generate: "library.proto"
+	proto_file: {
+		name: "library.proto"
+		package: "example"
+		message_type: {
+			name: "Author"
+			field: { name: "name" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "name" }
+			field: { name: "bio" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "bio" }
+		}
+		message_type: {
+			name: "Book"
+			field: { name: "title" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "title" }
+			field: { name: "author" number: 2 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Author" json_name: "author" }
+			field: { name: "text" number: 3 label: LABEL_OPTIONAL type: TYPE_STRING oneof_index: 0 json_name: "text" }
+			field: { name: "url" number: 4 label: LABEL_OPTIONAL type: TYPE_STRING oneof_index: 0 json_name: "url" }
+			field: { name: "limit" number: 5 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".google.protobuf.Int32Value" json_name: "limit" }
+			oneof_decl: { name: "content" }
+		}
+		message_type: {
+			name: "CreateBookRequest"
+			field: { name: "book" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Book" oneof_index: 0 json_name: "book" }
+			field: { name: "isbn" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING oneof_index: 0 json_name: "isbn" }
+			field: { name: "editor" number: 3 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Author" json_name: "editor" }
+			oneof_decl: { name: "source" }
+		}
+		message_type: {
+			name: "Shelf"
+			field: { name: "name" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "name" }
+			field: { name: "theme" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "theme" }
+			field: { name: "parent" number: 3 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Shelf" json_name: "parent" }
+		}
+		message_type: {
+			name: "CreateShelfRequest"
+			field: { name: "shelf" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Shelf" json_name: "shelf" }
+		}
+		service: {
+			name: "Library"
+			method: {
+				name: "Create"
+				input_type: ".example.%s"
+				output_type: ".example.Book"
+				options: { [google.api.http]: { %s } }
+			}
+		}
+		dependency: "google/protobuf/wrappers.proto"
+		options: { go_package: "github.com/example/library" }
+		source_code_info: {}
+	}`
+
+	for _, tc := range []struct {
+		name  string
+		input string
+		rule  string
+		want  []string
+	}{
+		{
+			name:  "nested field and path parameter",
+			input: "CreateBookRequest",
+			rule:  `post: "/v1/books/{book.title}" body: "book.author"`,
+			want: []string{
+				"path:book.title", "body:book.author",
+				"query:book.text", "query:book.url", "query:book.limit",
+				"query:editor.name", "query:editor.bio",
+			},
+		},
+		{
+			name:  "nested oneof member",
+			input: "CreateBookRequest",
+			rule:  `post: "/v1/books" body: "book.text"`,
+			want: []string{
+				"body:book.text",
+				"query:book.title", "query:book.author.name", "query:book.author.bio", "query:book.limit",
+				"query:editor.name", "query:editor.bio",
+			},
+		},
+		{
+			name:  "field of a type used twice",
+			input: "CreateBookRequest",
+			rule:  `post: "/v1/books" body: "book.author.name"`,
+			want: []string{
+				"body:book.author.name",
+				"query:book.title", "query:book.author.bio", "query:book.text", "query:book.url", "query:book.limit",
+				"query:editor.name", "query:editor.bio",
+			},
+		},
+		{
+			name:  "field of a well-known type",
+			input: "CreateBookRequest",
+			rule:  `post: "/v1/books" body: "book.limit.value"`,
+			want: []string{
+				"body:book.limit.value",
+				"query:book.title", "query:book.author.name", "query:book.author.bio", "query:book.text", "query:book.url",
+				"query:editor.name", "query:editor.bio",
+			},
+		},
+		{
+			name:  "field of a recursive message",
+			input: "CreateShelfRequest",
+			rule:  `post: "/v1/shelves" body: "shelf.name"`,
+			want:  []string{"body:shelf.name", "query:shelf.theme"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req pluginpb.CodeGeneratorRequest
+			if err := prototext.Unmarshal(fmt.Appendf(nil, in, tc.input, tc.rule), &req); err != nil {
+				t.Fatalf("failed to unmarshal input: %s", err)
+			}
+			req.ProtoFile = append([]*descriptorpb.FileDescriptorProto{
+				protodesc.ToFileDescriptorProto(wrapperspb.File_google_protobuf_wrappers_proto),
+			}, req.ProtoFile...)
+			resp := requireGenerate(t, &req, genopenapi.FormatJSON, false, false, false)
+
+			var doc struct {
+				Paths map[string]map[string]struct {
+					Parameters []struct{ Name, In string }
+				}
+			}
+			if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+				t.Fatalf("failed to parse output: %s", err)
+			}
+
+			var got []string
+			for _, item := range doc.Paths {
+				for _, p := range item["post"].Parameters {
+					got = append(got, p.In+":"+p.Name)
+				}
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("parameters mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
