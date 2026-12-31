@@ -57,6 +57,20 @@ proto_file: {
       type: TYPE_INT32
       json_name: "count"
     }
+    field: {
+      name: "total"
+      number: 2
+      label: LABEL_OPTIONAL
+      type: TYPE_INT64
+      json_name: "total"
+    }
+    field: {
+      name: "ids"
+      number: 3
+      label: LABEL_REPEATED
+      type: TYPE_UINT64
+      json_name: "ids"
+    }
   }
   service: {
     name: "ItemService"
@@ -89,6 +103,14 @@ proto_file: {
         [google.api.http]: {
           get: "/v1/count"
           response_body: "count"
+          additional_bindings: {
+            get: "/v1/total"
+            response_body: "total"
+          }
+          additional_bindings: {
+            get: "/v1/ids"
+            response_body: "ids"
+          }
         }
       }
       server_streaming: true
