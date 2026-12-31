@@ -402,8 +402,8 @@ func withFieldAnnotation(schema *SchemaOrRef, field *descriptor.Field, ann *opti
 // annotatedFieldSchema returns the schema of a field that is a whole request
 // or response body, with its openapiv3_field annotation applied. The
 // annotation's description is left out, since it goes on the body itself.
-func (b *schemaBuilder) annotatedFieldSchema(field *descriptor.Field) *SchemaOrRef {
-	schema := b.fieldSchema(field)
+func (b *schemaBuilder) annotatedFieldSchema(field *descriptor.Field, int64Type string) *SchemaOrRef {
+	schema := b.fieldSchemaWithInt64Type(field, int64Type)
 	ann, ok := fieldSchemaAnnotation(field)
 	if !ok {
 		return schema
@@ -541,7 +541,7 @@ func buildRequestBody(b *schemaBuilder, m *descriptor.Method, binding *descripto
 	}
 	return &RequestBodyRef{Value: &RequestBody{
 		Description: desc,
-		Content:     map[string]*MediaType{"application/json": {Schema: b.annotatedFieldSchema(bodyField)}},
+		Content:     map[string]*MediaType{"application/json": {Schema: b.annotatedFieldSchema(bodyField, "string")}},
 		Required:    true,
 	}}
 }
@@ -581,7 +581,7 @@ func buildResponses(b *schemaBuilder, m *descriptor.Method, binding *descriptor.
 		} else {
 			var schema *SchemaOrRef
 			if bodyField != nil {
-				schema = b.annotatedFieldSchema(bodyField)
+				schema = b.annotatedFieldSchema(bodyField, "integer")
 			} else if wkt := wellKnownTypeSchema(m.ResponseType.FQMN()); wkt != nil {
 				schema = &SchemaOrRef{Value: wkt}
 			} else {

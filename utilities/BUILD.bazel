@@ -22,7 +22,7 @@ go_test(
         "string_array_flag_test.go",
         "trie_test.go",
     ],
-    deps = [":utilities"],
+    embed = [":utilities"],
 )
 
 alias(

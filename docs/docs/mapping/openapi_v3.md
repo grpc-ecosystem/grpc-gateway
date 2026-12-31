@@ -461,7 +461,9 @@ should describe what it actually accepts.
 - Enums become string-valued component schemas.
 - `repeated` fields produce `type: array`.
 - Map fields produce `type: object` with `additionalProperties`.
-- 64-bit integer fields are emitted as JSON strings, matching protojson.
+- Inside messages, 64-bit integers are JSON strings, matching protojson.
+  When `response_body` selects a 64-bit integer field, the gateway writes
+  a JSON number. This also applies to list elements and map values.
 - Well-known types are inlined, not referenced (see below).
 - Field descriptions are populated from leading proto comments.
 - `google.api.field_behavior` maps to `required`, `readOnly`, and

@@ -2188,6 +2188,18 @@ func TestGenerate_ServerStreaming(t *testing.T) {
 				t.Errorf("streaming response_body schema mismatch (-want +got):\n%s", diff)
 			}
 
+			want = streamResult("Stream result of streaming.v1.CountResponse", map[string]any{"type": "integer", "format": "int64"})
+			if diff := cmp.Diff(want, okSchema("/v1/total")); diff != "" {
+				t.Errorf("int64 response_body schema mismatch (-want +got):\n%s", diff)
+			}
+			want = streamResult("Stream result of streaming.v1.CountResponse", map[string]any{
+				"type":  "array",
+				"items": map[string]any{"type": "integer", "format": "uint64"},
+			})
+			if diff := cmp.Diff(want, okSchema("/v1/ids")); diff != "" {
+				t.Errorf("repeated uint64 response_body schema mismatch (-want +got):\n%s", diff)
+			}
+
 			// HttpBody streams are written as raw bytes, without the
 			// result/error wrapper (see TestGenerate_HttpBodyResponse).
 			if diff := cmp.Diff(map[string]any{"*/*": map[string]any{}}, okResponse("/v1/download")["content"]); diff != "" {

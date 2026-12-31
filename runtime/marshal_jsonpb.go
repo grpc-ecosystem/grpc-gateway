@@ -419,7 +419,7 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 			seen[bk.Interface()] = struct{}{}
 			bv := reflect.New(rv.Type().Elem())
 			if v == nil {
-				if err := rejectNullEnumItem(rv.Type().Elem()); err != nil {
+				if err := rejectNullItem(rv.Type().Elem()); err != nil {
 					return err
 				}
 				null := json.RawMessage("null")
@@ -450,7 +450,7 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 		}
 		for _, item := range sl {
 			if string(item) == "null" {
-				if err := rejectNullEnumItem(rv.Type().Elem()); err != nil {
+				if err := rejectNullItem(rv.Type().Elem()); err != nil {
 					return err
 				}
 			}
@@ -578,15 +578,19 @@ func decodeScalarField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, 
 	return nil
 }
 
-// rejectNullEnumItem returns an error when t is an enum other than
-// google.protobuf.NullValue. protojson leaves a null enum field unset, but
-// rejects null as a list item or map value of such an enum.
-func rejectNullEnumItem(t reflect.Type) error {
-	e, ok := reflect.Zero(t).Interface().(protoreflect.Enum)
-	if !ok || e.Descriptor().FullName() == "google.protobuf.NullValue" {
-		return nil
+// protojson leaves a null field unset, but rejects null scalar items in
+// lists and maps. Let protojson handle messages such as google.protobuf.Value.
+func rejectNullItem(t reflect.Type) error {
+	if e, ok := reflect.Zero(t).Interface().(protoreflect.Enum); ok {
+		if e.Descriptor().FullName() == "google.protobuf.NullValue" {
+			return nil
+		}
+		return fmt.Errorf("invalid value null for enum %s", e.Descriptor().FullName())
 	}
-	return fmt.Errorf("invalid value null for enum %s", e.Descriptor().FullName())
+	if t.Kind() == reflect.Bool || t == reflect.TypeFor[[]byte]() || scalarWrapper(t.Kind()) != nil {
+		return fmt.Errorf("invalid value null for %s", t)
+	}
+	return nil
 }
 
 // checkObjectKeys returns an error for the first key of the JSON object in

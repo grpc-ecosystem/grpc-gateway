@@ -2472,6 +2472,80 @@ func TestGenerateParameterBounds(t *testing.T) {
 	}
 }
 
+func TestGenerateTypedDefaults(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, field, option string
+		query, path         string
+	}{
+		{"int32", `type: TYPE_INT32`, `default: "20"`, `20`, `20`},
+		{"not a number", `type: TYPE_INT32`, `default: "0x10"`, `"0x10"`, `"0x10"`},
+		{"float", `type: TYPE_FLOAT`, `default: "0.2"`, `0.2`, `0.2`},
+		{"bool", `type: TYPE_BOOL`, `default: "false"`, `false`, `false`},
+		{"not a boolean", `type: TYPE_BOOL`, `default: "True"`, `"True"`, `"True"`},
+		{"string", `type: TYPE_STRING`, `default: "20"`, `"20"`, `"20"`},
+		{"int64", `type: TYPE_INT64`, `default: "42"`, `"42"`, `"42"`},
+		// The type option does not apply to a path parameter, which stays a string.
+		{"int64 as integer", `type: TYPE_INT64`, `default: "42" type: INTEGER`, `42`, `"42"`},
+		{"repeated int32", `type: TYPE_INT32 label: LABEL_REPEATED`, `default: "20"`, `20`, ``},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := fmt.Sprintf(`
+			file_to_generate: "item.proto"
+			proto_file: {
+				name: "item.proto"
+				package: "example"
+				message_type: {
+					name: "Item"
+					field: { name: "value" number: 1 json_name: "value" %s options: {
+						[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field]: { %s } } }
+				}
+				service: {
+					name: "ItemService"
+					method: {
+						name: "GetItem"
+						input_type: ".example.Item"
+						output_type: ".example.Item"
+						options: { [google.api.http]: {
+							get: "/items"
+							additional_bindings: { get: "/items/{value}" }
+						} }
+					}
+				}
+				options: { go_package: "github.com/example/x" }
+			}`, tt.field, tt.option)
+			var req pluginpb.CodeGeneratorRequest
+			if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+				t.Fatalf("failed to unmarshal input: %s", err)
+			}
+			resp := requireGenerate(t, &req, genopenapi.FormatJSON, false, false, false)
+
+			var doc struct {
+				Paths map[string]struct {
+					Get struct {
+						Parameters []struct {
+							Default json.RawMessage
+							Items   struct{ Default json.RawMessage }
+						}
+					}
+				}
+			}
+			if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+				t.Fatalf("failed to parse output: %s", err)
+			}
+			for path, want := range map[string]string{"/items": tt.query, "/items/{value}": tt.path} {
+				param := doc.Paths[path].Get.Parameters[0]
+				if got := string(param.Default) + string(param.Items.Default); got != want {
+					t.Errorf("default in %s: got %s, want %s", path, got, want)
+				}
+			}
+		})
+	}
+}
+
 // TestGenerateMergeFilesWithBodyAndPathParams tests issue #6274:
 // When processing multiple proto files where one file has messages (no services)
 // and another has services with body:"*" and path params, the generator should
