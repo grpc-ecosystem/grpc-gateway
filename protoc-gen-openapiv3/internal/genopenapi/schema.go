@@ -46,8 +46,14 @@ func newSchemaBuilder(reg *descriptor.Registry, doc *Document) *schemaBuilder {
 // an object with additionalProperties; for messages and enums it produces a
 // $ref into components and ensures the referenced schema is generated.
 func (b *schemaBuilder) fieldSchema(field *descriptor.Field) *SchemaOrRef {
+	return b.fieldSchemaWithInt64Type(field, "string")
+}
+
+// JSONPb writes 64-bit integers as strings inside messages and as numbers
+// in a selected response_body, including list elements and map values.
+func (b *schemaBuilder) fieldSchemaWithInt64Type(field *descriptor.Field, int64Type string) *SchemaOrRef {
 	if field.GetLabel() != descriptorpb.FieldDescriptorProto_LABEL_REPEATED {
-		return b.scalarOrRef(field)
+		return b.scalarOrRef(field, int64Type)
 	}
 	// Map fields are repeated synthetic messages with map_entry=true. Resolve
 	// the message once: a hit on map_entry takes the map path, a hit on a
@@ -67,7 +73,7 @@ func (b *schemaBuilder) fieldSchema(field *descriptor.Field) *SchemaOrRef {
 			}
 		}
 		if msg.GetOptions().GetMapEntry() {
-			return b.mapSchema(msg)
+			return b.mapSchema(msg, int64Type)
 		}
 		return &SchemaOrRef{
 			Value: &Schema{
@@ -79,7 +85,7 @@ func (b *schemaBuilder) fieldSchema(field *descriptor.Field) *SchemaOrRef {
 	return &SchemaOrRef{
 		Value: &Schema{
 			Type:  SchemaType{"array"},
-			Items: b.scalarOrRef(field),
+			Items: b.scalarOrRef(field, int64Type),
 		},
 	}
 }
@@ -108,7 +114,7 @@ func (b *schemaBuilder) messageRef(msg *descriptor.Message) *SchemaOrRef {
 // mapSchema returns the additionalProperties schema for a proto map field.
 // Map entries are messages with two fields:
 // key (1) and value (2); the value field's type drives additionalProperties.
-func (b *schemaBuilder) mapSchema(msg *descriptor.Message) *SchemaOrRef {
+func (b *schemaBuilder) mapSchema(msg *descriptor.Message, int64Type string) *SchemaOrRef {
 	var valueField *descriptor.Field
 	for _, f := range msg.Fields {
 		if f.GetNumber() == 2 {
@@ -125,7 +131,7 @@ func (b *schemaBuilder) mapSchema(msg *descriptor.Message) *SchemaOrRef {
 		Value: &Schema{
 			Type: SchemaType{"object"},
 			AdditionalProperties: &AdditionalProperties{
-				Schema: b.scalarOrRef(valueField),
+				Schema: b.scalarOrRef(valueField, int64Type),
 			},
 		},
 	}
@@ -134,7 +140,7 @@ func (b *schemaBuilder) mapSchema(msg *descriptor.Message) *SchemaOrRef {
 // scalarOrRef produces the schema for a non-repeated field type. Message and
 // enum types resolve to $refs into components; everything else is an inline
 // scalar schema.
-func (b *schemaBuilder) scalarOrRef(field *descriptor.Field) *SchemaOrRef {
+func (b *schemaBuilder) scalarOrRef(field *descriptor.Field, int64Type string) *SchemaOrRef {
 	switch field.GetType() {
 	case descriptorpb.FieldDescriptorProto_TYPE_STRING:
 		return &SchemaOrRef{Value: &Schema{Type: SchemaType{"string"}}}
@@ -145,8 +151,7 @@ func (b *schemaBuilder) scalarOrRef(field *descriptor.Field) *SchemaOrRef {
 	case descriptorpb.FieldDescriptorProto_TYPE_INT64,
 		descriptorpb.FieldDescriptorProto_TYPE_SINT64,
 		descriptorpb.FieldDescriptorProto_TYPE_SFIXED64:
-		// 64-bit ints are JSON strings per protojson.
-		return &SchemaOrRef{Value: &Schema{Type: SchemaType{"string"}, Format: "int64"}}
+		return &SchemaOrRef{Value: &Schema{Type: SchemaType{int64Type}, Format: "int64"}}
 	case descriptorpb.FieldDescriptorProto_TYPE_UINT32,
 		descriptorpb.FieldDescriptorProto_TYPE_FIXED32:
 		// OpenAPI has no "uint32" format; int64 is the narrowest that
@@ -154,7 +159,7 @@ func (b *schemaBuilder) scalarOrRef(field *descriptor.Field) *SchemaOrRef {
 		return &SchemaOrRef{Value: &Schema{Type: SchemaType{"integer"}, Format: "int64"}}
 	case descriptorpb.FieldDescriptorProto_TYPE_UINT64,
 		descriptorpb.FieldDescriptorProto_TYPE_FIXED64:
-		return &SchemaOrRef{Value: &Schema{Type: SchemaType{"string"}, Format: "uint64"}}
+		return &SchemaOrRef{Value: &Schema{Type: SchemaType{int64Type}, Format: "uint64"}}
 	case descriptorpb.FieldDescriptorProto_TYPE_FLOAT:
 		return &SchemaOrRef{Value: &Schema{Type: SchemaType{"number"}, Format: "float"}}
 	case descriptorpb.FieldDescriptorProto_TYPE_DOUBLE:
