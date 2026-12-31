@@ -581,12 +581,9 @@ func request_ABitOfEverythingService_UpdateBook_0(ctx context.Context, marshaler
 			return nil, metadata, status.Error(codes.InvalidArgument, "unexpected data after request body")
 		}
 	}
-	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
-		if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Book); err != nil {
-			return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-		} else {
-			protoReq.UpdateMask = fieldMask
-		}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Book)
+	if berr != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
 	}
 	val, ok := pathParams["book.name"]
 	if !ok {
@@ -601,6 +598,11 @@ func request_ABitOfEverythingService_UpdateBook_0(ctx context.Context, marshaler
 	}
 	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_ABitOfEverythingService_UpdateBook_0); err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	// The path and the query can set the mask too, so the one from the body
+	// is only used now.
+	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
+		protoReq.UpdateMask = fieldMask
 	}
 	if req.Body != nil {
 		_, _ = io.Copy(io.Discard, req.Body)
@@ -628,12 +630,9 @@ func local_request_ABitOfEverythingService_UpdateBook_0(ctx context.Context, mar
 			return nil, metadata, status.Error(codes.InvalidArgument, "unexpected data after request body")
 		}
 	}
-	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
-		if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Book); err != nil {
-			return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-		} else {
-			protoReq.UpdateMask = fieldMask
-		}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Book)
+	if berr != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
 	}
 	val, ok := pathParams["book.name"]
 	if !ok {
@@ -648,6 +647,11 @@ func local_request_ABitOfEverythingService_UpdateBook_0(ctx context.Context, mar
 	}
 	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_ABitOfEverythingService_UpdateBook_0); err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	// The path and the query can set the mask too, so the one from the body
+	// is only used now.
+	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
+		protoReq.UpdateMask = fieldMask
 	}
 	msg, err := server.UpdateBook(ctx, &protoReq)
 	return msg, metadata, err
@@ -1000,12 +1004,9 @@ func request_ABitOfEverythingService_UpdateV2_1(ctx context.Context, marshaler r
 			return nil, metadata, status.Error(codes.InvalidArgument, "unexpected data after request body")
 		}
 	}
-	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
-		if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Abe); err != nil {
-			return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-		} else {
-			protoReq.UpdateMask = fieldMask
-		}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Abe)
+	if berr != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
 	}
 	val, ok := pathParams["abe.uuid"]
 	if !ok {
@@ -1020,6 +1021,11 @@ func request_ABitOfEverythingService_UpdateV2_1(ctx context.Context, marshaler r
 	}
 	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_ABitOfEverythingService_UpdateV2_1); err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	// The path and the query can set the mask too, so the one from the body
+	// is only used now.
+	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
+		protoReq.UpdateMask = fieldMask
 	}
 	if req.Body != nil {
 		_, _ = io.Copy(io.Discard, req.Body)
@@ -1047,12 +1053,9 @@ func local_request_ABitOfEverythingService_UpdateV2_1(ctx context.Context, marsh
 			return nil, metadata, status.Error(codes.InvalidArgument, "unexpected data after request body")
 		}
 	}
-	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
-		if fieldMask, err := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Abe); err != nil {
-			return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
-		} else {
-			protoReq.UpdateMask = fieldMask
-		}
+	fieldMask, berr := runtime.FieldMaskFromRequestBody(newReader(), protoReq.Abe)
+	if berr != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", berr)
 	}
 	val, ok := pathParams["abe.uuid"]
 	if !ok {
@@ -1067,6 +1070,11 @@ func local_request_ABitOfEverythingService_UpdateV2_1(ctx context.Context, marsh
 	}
 	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_ABitOfEverythingService_UpdateV2_1); err != nil {
 		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	// The path and the query can set the mask too, so the one from the body
+	// is only used now.
+	if protoReq.UpdateMask == nil || len(protoReq.UpdateMask.GetPaths()) == 0 {
+		protoReq.UpdateMask = fieldMask
 	}
 	msg, err := server.UpdateV2(ctx, &protoReq)
 	return msg, metadata, err

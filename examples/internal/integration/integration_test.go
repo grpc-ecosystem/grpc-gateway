@@ -1000,6 +1000,61 @@ func TestABEPatch(t *testing.T) {
 	}
 }
 
+// TestABEPatchQueryFieldMask checks that a PATCH request only updates the fields in
+// the update mask of the query, or the ones in the body if that mask is empty.
+func TestABEPatchQueryFieldMask(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+		return
+	}
+
+	for _, port := range []int{8088, 8089} {
+		for _, tc := range []struct {
+			query, body string
+			wantInt32   int32
+		}{
+			{query: "", body: `{"stringValue": "strprefix/foo"}`, wantInt32: 32},
+			{query: "?updateMask=", body: `{"stringValue": "strprefix/foo"}`, wantInt32: 32},
+			{query: "?updateMask=", body: `{"stringValue": "strprefix/foo", "int32Value": 7}`, wantInt32: 7},
+			{query: "?updateMask=stringValue", body: `{"stringValue": "strprefix/foo", "int32Value": 7}`, wantInt32: 32},
+			{query: "?updateMask.paths=string_value", body: `{"stringValue": "strprefix/foo", "int32Value": 7}`, wantInt32: 32},
+		} {
+			t.Run(fmt.Sprintf("%d%s %s", port, tc.query, tc.body), func(t *testing.T) {
+				uuid := postABE(t, port, &examplepb.ABitOfEverything{StringValue: "strprefix/bar", Int32Value: 32, BoolValue: true})
+
+				req, err := http.NewRequest(
+					http.MethodPatch,
+					fmt.Sprintf("http://localhost:%d/v2/example/a_bit_of_everything/%s%s", port, uuid, tc.query),
+					strings.NewReader(tc.body),
+				)
+				if err != nil {
+					t.Fatalf("http.NewRequest(PATCH) failed with %v; want success", err)
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatalf("failed to issue PATCH request: %v", err)
+				}
+				defer resp.Body.Close()
+				if got, want := resp.StatusCode, http.StatusOK; got != want {
+					body, _ := io.ReadAll(resp.Body)
+					t.Fatalf("resp.StatusCode= %d; want %d resp: %s", got, want, body)
+				}
+
+				got := getABE(t, port, uuid)
+				if want := "strprefix/foo"; got.StringValue != want {
+					t.Errorf("string_value= %q; want %q", got.StringValue, want)
+				}
+				if got.Int32Value != tc.wantInt32 {
+					t.Errorf("int32_value= %d; want %d", got.Int32Value, tc.wantInt32)
+				}
+				if !got.BoolValue {
+					t.Error("bool_value= false; want true, it is not in the request")
+				}
+			})
+		}
+	}
+}
+
 // TestABEPatchBody demonstrates the ability to specify an update mask within the request body.
 // This binding does not use an automatically generated update_mask.
 func TestABEPatchBody(t *testing.T) {
