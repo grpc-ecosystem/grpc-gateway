@@ -2546,6 +2546,104 @@ func TestGenerateTypedDefaults(t *testing.T) {
 	}
 }
 
+func TestGenerateEnumFieldDefaults(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, option      string
+		enumsAsInts       bool
+		want, wantInItems string
+	}{
+		{"name", `default: "NEWEST"`, false, `"NEWEST"`, `"NEWEST"`},
+		{"no default", `description: "The order."`, false, `"ORDER_UNSPECIFIED"`, ``},
+		{"name as int", `default: "NEWEST"`, true, `1`, `1`},
+		{"number as int", `default: "1"`, true, `1`, `1`},
+		{"no default as int", `description: "The order."`, true, `0`, ``},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := fmt.Sprintf(`
+			file_to_generate: "item.proto"
+			proto_file: {
+				name: "item.proto"
+				package: "example"
+				message_type: {
+					name: "ListItemsRequest"
+					field: { name: "order" number: 1 json_name: "order" type: TYPE_ENUM type_name: ".example.Order" options: {
+						[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field]: { %[1]s } } }
+					field: { name: "orders" number: 2 json_name: "orders" type: TYPE_ENUM type_name: ".example.Order" label: LABEL_REPEATED options: {
+						[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field]: { %[1]s } } }
+				}
+				enum_type: {
+					name: "Order"
+					value: { name: "ORDER_UNSPECIFIED" number: 0 }
+					value: { name: "NEWEST" number: 1 }
+				}
+				service: {
+					name: "ItemService"
+					method: {
+						name: "ListItems"
+						input_type: ".example.ListItemsRequest"
+						output_type: ".example.ListItemsRequest"
+						options: { [google.api.http]: {
+							get: "/items"
+							additional_bindings: { get: "/items/{order}" }
+						} }
+					}
+				}
+				options: { go_package: "github.com/example/x" }
+			}`, tt.option)
+			var req pluginpb.CodeGeneratorRequest
+			if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+				t.Fatalf("failed to unmarshal input: %s", err)
+			}
+			reg := descriptor.NewRegistry()
+			reg.SetEnumsAsInts(tt.enumsAsInts)
+			if err := reg.Load(&req); err != nil {
+				t.Fatalf("failed to load request: %s", err)
+			}
+			file, err := reg.LookupFile("item.proto")
+			if err != nil {
+				t.Fatalf("failed to lookup file: %s", err)
+			}
+			resp, err := genopenapi.New(reg, genopenapi.FormatJSON).Generate([]*descriptor.File{file})
+			if err != nil {
+				t.Fatalf("failed to generate: %s", err)
+			}
+
+			var doc struct {
+				Paths map[string]struct {
+					Get struct {
+						Parameters []struct {
+							Default json.RawMessage
+							Items   struct{ Default json.RawMessage }
+						}
+					}
+				}
+			}
+			if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+				t.Fatalf("failed to parse output: %s", err)
+			}
+			params := doc.Paths["/items"].Get.Parameters
+			if got := string(params[0].Default); got != tt.want {
+				t.Errorf("default of the query parameter: got %s, want %s", got, tt.want)
+			}
+			if got := string(params[1].Items.Default); got != tt.wantInItems {
+				t.Errorf("default of the repeated query parameter: got %s, want %s", got, tt.wantInItems)
+			}
+			// A path parameter has no default unless the options set one.
+			wantInPath := tt.want
+			if tt.wantInItems == "" {
+				wantInPath = ""
+			}
+			if got := string(doc.Paths["/items/{order}"].Get.Parameters[0].Default); got != wantInPath {
+				t.Errorf("default of the path parameter: got %s, want %s", got, wantInPath)
+			}
+		})
+	}
+}
+
 // TestGenerateMergeFilesWithBodyAndPathParams tests issue #6274:
 // When processing multiple proto files where one file has messages (no services)
 // and another has services with body:"*" and path params, the generator should
