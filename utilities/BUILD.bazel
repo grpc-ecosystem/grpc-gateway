@@ -18,10 +18,11 @@ go_test(
     name = "utilities_test",
     size = "small",
     srcs = [
+        "readerfactory_test.go",
         "string_array_flag_test.go",
         "trie_test.go",
     ],
-    deps = [":utilities"],
+    embed = [":utilities"],
 )
 
 alias(
