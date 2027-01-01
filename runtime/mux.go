@@ -62,7 +62,10 @@ type Middleware func(HandlerFunc) HandlerFunc
 // It matches http requests to patterns and invokes the corresponding handler.
 type ServeMux struct {
 	// handlers maps HTTP method to a list of handlers.
-	handlers                  map[string][]handler
+	handlers                  map[string][]*handler
+	// routeIndexes mirrors handlers per method in a segment prefix trie for fast dispatch.
+	routeIndexes              map[string]*routeIndex
+	nextHandlerSeq            uint64
 	middlewares               []Middleware
 	forwardResponseOptions    []func(context.Context, http.ResponseWriter, proto.Message) error
 	forwardResponseRewriter   ForwardResponseRewriter
@@ -424,7 +427,8 @@ func WithHealthzEndpoint(healthCheckClient grpc_health_v1.HealthClient) ServeMux
 // NewServeMux returns a new ServeMux whose internal mapping is empty.
 func NewServeMux(opts ...ServeMuxOption) *ServeMux {
 	serveMux := &ServeMux{
-		handlers:                make(map[string][]handler),
+		handlers:                make(map[string][]*handler),
+		routeIndexes:            make(map[string]*routeIndex),
 		forwardResponseOptions:  make([]func(context.Context, http.ResponseWriter, proto.Message) error, 0),
 		forwardResponseRewriter: func(ctx context.Context, response proto.Message) (any, error) { return response, nil },
 		marshalers:              makeMarshalerMIMERegistry(),
@@ -483,7 +487,18 @@ func (s *ServeMux) Handle(meth string, pat Pattern, h HandlerFunc) {
 			at++
 		}
 	}
-	s.handlers[meth] = append(s.handlers[meth][:at], append([]handler{{pat: pat, h: h, raw: raw}}, s.handlers[meth][at:]...)...)
+	s.nextHandlerSeq++
+	entry := &handler{pat: pat, h: h, raw: raw, seq: s.nextHandlerSeq}
+	s.handlers[meth] = append(s.handlers[meth][:at], append([]*handler{entry}, s.handlers[meth][at:]...)...)
+	if s.routeIndexes == nil {
+		s.routeIndexes = make(map[string]*routeIndex)
+	}
+	idx := s.routeIndexes[meth]
+	if idx == nil {
+		idx = &routeIndex{}
+		s.routeIndexes[meth] = idx
+	}
+	idx.insert(entry)
 }
 
 // HandlePath allows users to configure custom path handlers.
@@ -565,7 +580,12 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return verbComponents, lastPathComponent[idx+1:]
 	}
 
-	for _, h := range s.handlers[r.Method] {
+	var candBuf [16]*handler
+	primaryCandidates := s.handlers[r.Method]
+	if idx := s.routeIndexes[r.Method]; idx != nil {
+		primaryCandidates = idx.lookup(pathComponents, candBuf[:0])
+	}
+	for _, h := range primaryCandidates {
 		// If the pattern has a verb, explicitly look for a suffix in the last
 		// component that matches a colon plus the verb. This allows us to
 		// handle some cases that otherwise can't be correctly handled by the
@@ -642,7 +662,11 @@ func (s *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if m == r.Method {
 			continue
 		}
-		for _, h := range s.handlers[m] {
+		methodCandidates := s.handlers[m]
+		if idx := s.routeIndexes[m]; idx != nil {
+			methodCandidates = idx.lookup(pathComponents, candBuf[:0])
+		}
+		for _, h := range methodCandidates {
 			var verb string
 			patVerb := h.pat.Verb()
 
@@ -716,9 +740,11 @@ type handler struct {
 	h   HandlerFunc
 	// raw is h before middlewares were applied.
 	raw HandlerFunc
+	// seq monotonically tracks registration order for routeIndex precedence.
+	seq uint64
 }
 
-func (s *ServeMux) handleHandler(h handler, w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
+func (s *ServeMux) handleHandler(h *handler, w http.ResponseWriter, r *http.Request, pathParams map[string]string) {
 	h.h(w, r.WithContext(withHTTPPattern(r.Context(), h.pat)), pathParams)
 }
 
