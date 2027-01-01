@@ -1810,7 +1810,48 @@ func isHTTPBodyResponse(meth *descriptor.Method, b *descriptor.Binding) bool {
 		field.GetLabel() != descriptorpb.FieldDescriptorProto_LABEL_REPEATED
 }
 
+// operationServiceNames returns the service names to use in the operation IDs
+// of methods whose default operation ID, <service>_<method>, is not unique.
+// That happens when files of different packages are merged, such as two versions
+// of an API. These names start with as much of the package as it takes to tell
+// the services apart.
+func operationServiceNames(services []*descriptor.Service, reg *descriptor.Registry) map[*descriptor.Method]string {
+	methods := make(map[string][]*descriptor.Method)
+	for _, svc := range services {
+		if !isVisible(getServiceVisibilityOption(svc), reg) {
+			continue
+		}
+		for _, meth := range svc.Methods {
+			if len(meth.Bindings) == 0 || !isVisible(getMethodVisibilityOption(meth), reg) {
+				continue
+			}
+			if opts, err := getMethodOpenAPIOption(reg, meth); err == nil && opts.GetOperationId() != "" {
+				continue
+			}
+			id := svc.GetName() + "_" + meth.GetName()
+			methods[id] = append(methods[id], meth)
+		}
+	}
+
+	names := make(map[*descriptor.Method]string)
+	for _, sameID := range methods {
+		if len(sameID) < 2 {
+			continue
+		}
+		fqsns := make([]string, 0, len(sameID))
+		for _, meth := range sameID {
+			fqsns = append(fqsns, meth.Service.FQSN())
+		}
+		unique := resolveNamesUniqueWithContext(fqsns, 0, "", false)
+		for _, meth := range sameID {
+			names[meth] = unique[meth.Service.FQSN()]
+		}
+	}
+	return names
+}
+
 func renderServices(services []*descriptor.Service, paths *openapiPathsObject, reg *descriptor.Registry, requestResponseRefs, customRefs refMap, msgs []*descriptor.Message, defs openapiDefinitionsObject) error {
+	serviceNames := operationServiceNames(services, reg)
 	for _, svc := range services {
 		// Correctness of methIdx depends on 'svc.Methods' containing the methods in the same order as the 'service.Method' array.
 		svcIdx := findServiceIndex(svc)
@@ -2295,7 +2336,11 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 						}
 					}
 				}
-				operationObject.OperationID = fmt.Sprintf("%s_%s", svc.GetName(), meth.GetName())
+				svcName := svc.GetName()
+				if name, ok := serviceNames[meth]; ok {
+					svcName = name
+				}
+				operationObject.OperationID = fmt.Sprintf("%s_%s", svcName, meth.GetName())
 				if reg.GetSimpleOperationIDs() {
 					operationObject.OperationID = meth.GetName()
 				}

@@ -2937,6 +2937,84 @@ func requireGenerateWithNamingStrategy(
 	return resp
 }
 
+func TestGenerateMergeFilesKeepsOperationIDsUnique(t *testing.T) {
+	t.Parallel()
+
+	file := func(version, services string) string {
+		return fmt.Sprintf(`
+	file_to_generate: "user/%[1]s/user.proto"
+	proto_file: {
+		name: "user/%[1]s/user.proto"
+		package: "user.%[1]s"
+		syntax: "proto3"
+		message_type: { name: "Empty" }
+		options: { go_package: "example.com/user/%[1]s;user%[1]s" }
+		%[2]s
+	}`, version, services)
+	}
+	service := func(version, name string, methods ...string) string {
+		return fmt.Sprintf("service: { name: %q %s }", name, strings.NewReplacer("VERSION", version, "SERVICE", name).Replace(strings.Join(methods, " ")))
+	}
+	method := func(name, options string) string {
+		return fmt.Sprintf(`method: {
+			name: %[1]q
+			input_type: ".user.VERSION.Empty"
+			output_type: ".user.VERSION.Empty"
+			options: { [google.api.http]: { get: "/VERSION/SERVICE/%[1]s" additional_bindings: { get: "/VERSION/SERVICE/%[1]s/alias" } } %[2]s }
+		}`, name, options)
+	}
+	const operationID = `[grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation]: { operation_id: "LookUpUser" }`
+
+	in := file("v1", service("v1", "UserService", method("Get", ""), method("Find", ""), method("LookUp", operationID))) +
+		file("v2", service("v2", "UserService", method("Get", ""), method("List", ""), method("LookUp", ""))+
+			service("v2", "GroupService", method("Get", "")))
+
+	var req pluginpb.CodeGeneratorRequest
+	if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+		t.Fatalf("failed to unmarshal request: %s", err)
+	}
+	resp := requireGenerate(t, &req, genopenapi.FormatJSON, true, true, false)
+	if len(resp) != 1 {
+		t.Fatalf("invalid count, expected: 1, actual: %d", len(resp))
+	}
+
+	var doc struct {
+		Paths map[string]map[string]struct {
+			OperationID string `json:"operationId"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+		t.Fatalf("failed to unmarshal OpenAPI document: %s", err)
+	}
+	got := make([]string, 0, len(doc.Paths))
+	for _, item := range doc.Paths {
+		for _, operation := range item {
+			got = append(got, operation.OperationID)
+		}
+	}
+	slices.Sort(got)
+
+	want := []string{
+		"GroupService_Get",
+		"GroupService_Get2",
+		"LookUpUser",
+		"LookUpUser2",
+		"UserService_Find",
+		"UserService_Find2",
+		"UserService_List",
+		"UserService_List2",
+		"UserService_LookUp",
+		"UserService_LookUp2",
+		"v1UserService_Get",
+		"v1UserService_Get2",
+		"v2UserService_Get",
+		"v2UserService_Get2",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("operation IDs differ (-want +got):\n%s", diff)
+	}
+}
+
 // TestGenerateMultiFileNamingConsistency tests issue #6308:
 // When using simple naming strategy with multiple files, $refs and definitions
 // must use consistent names. Previously, renderServices() would use one cache
