@@ -7,7 +7,9 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -223,25 +225,41 @@ func annotateContext(ctx context.Context, mux *ServeMux, req *http.Request, rpcM
 			}
 		}
 	}
-	if host := req.Header.Get(xForwardedHost); host != "" && isValidGRPCMetadataTextValue(host) {
-		pairs = append(pairs, xForwardedHostKey, host)
+	var remoteIP string
+	if addr := req.RemoteAddr; addr != "" {
+		if ip, _, err := net.SplitHostPort(addr); err == nil {
+			remoteIP = ip
+		}
+	}
+	useForwarded := !mux.checkTrustedProxies || mux.isTrustedProxy(remoteIP)
+
+	var forwardedHost string
+	if useForwarded {
+		forwardedHost = req.Header.Get(xForwardedHost)
+	}
+	if forwardedHost != "" && isValidGRPCMetadataTextValue(forwardedHost) {
+		pairs = append(pairs, xForwardedHostKey, forwardedHost)
 	} else if req.Host != "" && isValidGRPCMetadataTextValue(req.Host) {
 		pairs = append(pairs, xForwardedHostKey, req.Host)
 	}
 
-	// Validate each X-Forwarded-For value on its own, so that an invalid
-	// client-supplied value is dropped without also dropping the remote
-	// address the gateway appends.
 	var xff []string
-	for _, value := range req.Header.Values(xForwardedFor) {
-		if isValidGRPCMetadataTextValue(value) {
-			xff = append(xff, value)
+	switch {
+	case !useForwarded:
+	case mux.checkTrustedProxies:
+		xff = mux.trustedForwardedFor(req.Header.Values(xForwardedFor))
+	default:
+		// Validate each X-Forwarded-For value on its own, so that an invalid
+		// client-supplied value is dropped without also dropping the remote
+		// address the gateway appends.
+		for _, value := range req.Header.Values(xForwardedFor) {
+			if isValidGRPCMetadataTextValue(value) {
+				xff = append(xff, value)
+			}
 		}
 	}
-	if addr := req.RemoteAddr; addr != "" {
-		if remoteIP, _, err := net.SplitHostPort(addr); err == nil && isValidGRPCMetadataTextValue(remoteIP) {
-			xff = append(xff, remoteIP)
-		}
+	if remoteIP != "" && isValidGRPCMetadataTextValue(remoteIP) {
+		xff = append(xff, remoteIP)
 	}
 	if len(xff) > 0 {
 		pairs = append(pairs, xForwardedForKey, strings.Join(xff, ", "))
@@ -274,6 +292,70 @@ func annotateContext(ctx context.Context, mux *ServeMux, req *http.Request, rpcM
 		return ctx, nil, nil
 	}
 	return ctx, md, nil
+}
+
+// isTrustedProxy reports whether ip is an address in the trusted proxies.
+func (s *ServeMux) isTrustedProxy(ip string) bool {
+	addr, err := netip.ParseAddr(ip)
+	return err == nil && s.isTrustedProxyAddr(addr)
+}
+
+func (s *ServeMux) isTrustedProxyAddr(addr netip.Addr) bool {
+	// A dual-stack listener reports IPv4 peers as IPv4-mapped IPv6 addresses,
+	// and a prefix never contains an address with a zone.
+	addr = addr.Unmap().WithZone("")
+	for _, p := range s.trustedProxies {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// trustedForwardedFor returns the addresses at the end of the X-Forwarded-For
+// header that were added by trusted proxies, in their original order. The
+// request must come from a trusted proxy itself.
+func (s *ServeMux) trustedForwardedFor(header []string) []string {
+	var addrs []string
+	for _, value := range slices.Backward(header) {
+		// Look for one address at a time: the client decides how long the part
+		// that is never reached is.
+		for more := true; more; {
+			element := value
+			i := strings.LastIndexByte(value, ',')
+			if more = i >= 0; more {
+				value, element = value[:i], value[i+1:]
+			}
+			if element = textproto.TrimString(element); element == "" {
+				// An empty list element has no meaning (RFC 9110, section 5.6.1).
+				continue
+			}
+			addr, ok := parseForwardedAddr(element)
+			if !ok {
+				slices.Reverse(addrs)
+				return addrs
+			}
+			addrs = append(addrs, addr.String())
+			if !s.isTrustedProxyAddr(addr) {
+				slices.Reverse(addrs)
+				return addrs
+			}
+		}
+	}
+	slices.Reverse(addrs)
+	return addrs
+}
+
+// parseForwardedAddr parses an element of X-Forwarded-For. Some proxies add the
+// port of the client, and need brackets around an IPv6 address then.
+func parseForwardedAddr(s string) (netip.Addr, bool) {
+	if addr, err := netip.ParseAddr(s); err == nil {
+		return addr, isValidGRPCMetadataTextValue(addr.Zone())
+	}
+	if addrPort, err := netip.ParseAddrPort(s); err == nil {
+		return addrPort.Addr(), isValidGRPCMetadataTextValue(addrPort.Addr().Zone())
+	}
+	return netip.Addr{}, false
 }
 
 // ServerMetadata consists of metadata sent from gRPC server.

@@ -714,6 +714,8 @@ But patches are welcome.
 - [How gRPC error codes map to HTTP status codes in the response](https://github.com/grpc-ecosystem/grpc-gateway/blob/main/runtime/errors.go#L15).
 - HTTP request source IP is added as `X-Forwarded-For` gRPC request header.
 - HTTP request host is added as `X-Forwarded-Host` gRPC request header.
+- `X-Forwarded-For` and `X-Forwarded-Host` HTTP headers are used whoever sent them, unless the
+  `WithTrustedProxies` option limits them to your proxies.
 - HTTP `Authorization` header is added as `authorization` gRPC request header.
 - Remaining Permanent HTTP header keys (as specified by the IANA
   [here](http://www.iana.org/assignments/message-headers/message-headers.xhtml))

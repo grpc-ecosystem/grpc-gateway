@@ -127,6 +127,35 @@ specific headers you need, see
 A matcher that keeps the old default alongside your own rules should fall back
 to `runtime.LegacyHeaderMatcher` rather than `runtime.DefaultHeaderMatcher`.
 
+## `X-Forwarded-*` headers are taken from any client
+
+The gateway sends the address of the HTTP client to the backend as
+`x-forwarded-for` metadata and the host as `x-forwarded-host`. If the request
+already has an `X-Forwarded-For` header, the address of the peer is added to the
+end, and an `X-Forwarded-Host` header replaces the host. By default this happens
+whoever sent the headers, so a client can choose the host and every address but
+the last one. A backend that uses the first address for rate limits, audit logs
+or allow lists can be told any address.
+
+`WithTrustedProxies` limits this to the proxies in front of the gateway:
+
+```go
+mux := runtime.NewServeMux(
+	runtime.WithTrustedProxies(netip.MustParsePrefix("10.0.0.0/8")),
+)
+```
+
+- If a request comes from any other address, both headers are ignored.
+- If it comes from a trusted proxy, only the part of `X-Forwarded-For` that
+  trusted proxies have added is kept. The first address in the metadata is then
+  the client, as seen by the outermost trusted proxy.
+
+Use `runtime.WithTrustedProxies()` without arguments if clients connect to the
+gateway directly. List only addresses of proxies, since anyone who can connect
+from a trusted address can set the headers. The proxies have to add the address
+of their peer to `X-Forwarded-For`, and set or remove `X-Forwarded-Host`, which
+is used as it is.
+
 ## OAuth 2.0 and JWT validation
 
 The gateway does not validate OAuth tokens or JWTs itself. It forwards the
