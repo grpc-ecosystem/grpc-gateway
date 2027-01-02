@@ -179,6 +179,21 @@ func getEnumDefaultNumber(reg *descriptor.Registry, enum *descriptor.Enum) inter
 	return nil
 }
 
+// enumOptionDefault returns the default that the options of an enum field set for
+// a parameter, nil if there is none. With enums_as_ints, the name of a value is
+// turned into its number.
+func enumOptionDefault(reg *descriptor.Registry, enum *descriptor.Enum, value interface{}) interface{} {
+	if !reg.GetEnumsAsInts() {
+		return value
+	}
+	for _, v := range enum.GetValue() {
+		if v.GetName() == value {
+			return int(v.GetNumber())
+		}
+	}
+	return typedDefault("integer", value)
+}
+
 // messageToQueryParameters converts a message to a list of OpenAPI query parameters.
 func messageToQueryParameters(message *descriptor.Message, reg *descriptor.Registry, pathParams []descriptor.Parameter, body *descriptor.Body, httpMethod string) (params []openapiParameterObject, err error) {
 	for _, field := range message.Fields {
@@ -494,6 +509,7 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 					param.Items.Type = "integer"
 					param.Items.Enum = listEnumNumbers(reg, enum)
 				}
+				param.Items.Default = enumOptionDefault(reg, enum, items.Default)
 			} else {
 				param.Type = "string"
 				param.Enum = listEnumNames(reg, enum)
@@ -502,6 +518,9 @@ func nestedQueryParams(message *descriptor.Message, field *descriptor.Field, pre
 					param.Type = "integer"
 					param.Enum = listEnumNumbers(reg, enum)
 					param.Default = getEnumDefaultNumber(reg, enum)
+				}
+				if value := enumOptionDefault(reg, enum, schema.Default); value != nil {
+					param.Default = value
 				}
 			}
 			valueComments := enumValueComments(reg, enum, reg.GetUseGoTemplate())
@@ -1924,7 +1943,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 
 						schema = schemaOfField(parameter.Target, reg, customRefs)
 						desc = schema.Description
-						defaultValue = schema.Default
+						defaultValue = enumOptionDefault(reg, enum, schema.Default)
 						example = schema.Example
 						schemaPattern = schema.Pattern
 						extensions = schema.extensions
