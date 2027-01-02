@@ -4728,3 +4728,127 @@ func TestGenerateExpandedPathWithProto3FieldSemantics(t *testing.T) {
 		})
 	}
 }
+
+// A field and a field of its message can have the same name. If only one of them is
+// required, the other one must not be listed as required in the rendered body.
+func TestGenerateRequiredNestedFieldWithSameName(t *testing.T) {
+	t.Parallel()
+
+	const required = `options: { [google.api.field_behavior]: REQUIRED }`
+	const in = `
+	file_to_generate: "phones.proto"
+	proto_file: {
+		name: "phones.proto"
+		package: "example"
+		message_type: {
+			name: "Phone"
+			field: { name: "name" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "name" }
+			field: { name: "phone" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "phone" %s }
+			field: { name: "label" number: 3 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "label" options: { [google.api.field_behavior]: REQUIRED } }
+		}
+		message_type: {
+			name: "UpdatePhoneRequest"
+			field: { name: "phone" number: 1 label: LABEL_OPTIONAL type: TYPE_MESSAGE type_name: ".example.Phone" json_name: "phone" %s }
+		}
+		service: {
+			name: "Phones"
+			method: {
+				name: "UpdatePhone"
+				input_type: ".example.UpdatePhoneRequest"
+				output_type: ".example.Phone"
+				options: { [google.api.http]: { post: "/v1/{phone.name=phones/*}" body: %q } }
+			}
+		}
+		options: { go_package: "github.com/example/x" }
+		syntax: "proto3"
+	}`
+
+	for _, tc := range []struct {
+		name         string
+		inner, outer string
+		body         string
+		// The required names of the request, for body "*", and of the phone.
+		wantRequest, wantPhone []string
+	}{
+		{
+			name:      "request field is required, body is the field",
+			outer:     required,
+			body:      "phone",
+			wantPhone: []string{"label"},
+		},
+		{
+			name:      "nested field is required, body is the field",
+			inner:     required,
+			body:      "phone",
+			wantPhone: []string{"label", "phone"},
+		},
+		{
+			name:        "request field is required, body is the request",
+			outer:       required,
+			body:        "*",
+			wantRequest: []string{"phone"},
+			wantPhone:   []string{"label"},
+		},
+		{
+			name:      "nested field is required, body is the request",
+			inner:     required,
+			body:      "*",
+			wantPhone: []string{"label", "phone"},
+		},
+		{
+			name:        "both are required, body is the request",
+			inner:       required,
+			outer:       required,
+			body:        "*",
+			wantRequest: []string{"phone"},
+			wantPhone:   []string{"label", "phone"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var req pluginpb.CodeGeneratorRequest
+			if err := prototext.Unmarshal([]byte(fmt.Sprintf(in, tc.inner, tc.outer, tc.body)), &req); err != nil {
+				t.Fatalf("failed to unmarshal request: %s", err)
+			}
+			resp := requireGenerate(t, &req, genopenapi.FormatJSON, false, false, false)
+
+			type schema struct {
+				Required   []string
+				Properties map[string]struct{ Required []string }
+			}
+			var doc struct {
+				Paths map[string]map[string]struct {
+					Parameters []struct {
+						In     string
+						Schema schema
+					}
+				}
+				Definitions map[string]schema
+			}
+			if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+				t.Fatalf("failed to parse output: %s", err)
+			}
+
+			var gotRequest, gotPhone []string
+			if tc.body == "*" {
+				request := doc.Definitions["PhonesUpdatePhoneBody"]
+				gotRequest = request.Required
+				gotPhone = request.Properties["phone"].Required
+			} else {
+				for _, p := range doc.Paths["/v1/{phone.name}"]["post"].Parameters {
+					if p.In == "body" {
+						gotPhone = p.Schema.Required
+					}
+				}
+			}
+			slices.Sort(gotPhone)
+			if diff := cmp.Diff(tc.wantRequest, gotRequest); diff != "" {
+				t.Errorf("required fields of the request mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.wantPhone, gotPhone); diff != "" {
+				t.Errorf("required fields of the phone mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
