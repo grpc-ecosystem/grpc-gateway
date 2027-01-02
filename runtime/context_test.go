@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"testing"
 	"time"
@@ -292,6 +293,230 @@ func TestAnnotateContext_SkipsInvalidForwardedValues(t *testing.T) {
 	}
 	if got := md["x-forwarded-for"]; got != nil {
 		t.Errorf(`md["x-forwarded-for"] = %q; want no value for a non-ASCII header`, got)
+	}
+}
+
+func TestAnnotateContext_TrustedProxies(t *testing.T) {
+	prefixes := func(s ...string) []netip.Prefix {
+		var ps []netip.Prefix
+		for _, p := range s {
+			ps = append(ps, netip.MustParsePrefix(p))
+		}
+		return ps
+	}
+	const host = "gateway.example.com"
+	for _, tt := range []struct {
+		name       string
+		proxies    []netip.Prefix
+		remoteAddr string
+		xff        []string
+		wantXFF    string
+		// trusted is whether X-Forwarded-Host is used.
+		trusted bool
+	}{
+		{
+			name:       "no proxies",
+			remoteAddr: "192.0.2.1:1234",
+			xff:        []string{"198.51.100.1"},
+			wantXFF:    "192.0.2.1",
+		},
+		{
+			name:       "peer is not trusted",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "192.0.2.1:1234",
+			xff:        []string{"198.51.100.1, 10.0.0.2"},
+			wantXFF:    "192.0.2.1",
+		},
+		{
+			name:       "trusted peer without X-Forwarded-For",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "10.0.0.1:1234",
+			wantXFF:    "10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "client behind one proxy",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"192.0.2.1"},
+			wantXFF:    "192.0.2.1, 10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "addresses from the client are dropped",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"10.0.0.9, 198.51.100.1", "198.51.100.2, 192.0.2.1,10.0.0.2"},
+			wantXFF:    "192.0.2.1, 10.0.0.2, 10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "chain over several header lines",
+			proxies:    prefixes("10.0.0.0/8", "172.16.0.1/32"),
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"198.51.100.1", "192.0.2.1", "172.16.0.1", "10.0.0.2"},
+			wantXFF:    "192.0.2.1, 172.16.0.1, 10.0.0.2, 10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "only trusted addresses",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"10.0.0.3, 10.0.0.2"},
+			wantXFF:    "10.0.0.3, 10.0.0.2, 10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "stops at a value that is not an address",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"192.0.2.1, unknown, 10.0.0.2"},
+			wantXFF:    "10.0.0.2, 10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "stops at a zone that is not valid in metadata",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"fe80::1%\u00e9"},
+			wantXFF:    "10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "empty elements",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"198.51.100.1, 192.0.2.1,, ,10.0.0.2,", ""},
+			wantXFF:    "192.0.2.1, 10.0.0.2, 10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "ports",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"[2001:db8::1]:4567, 10.0.0.2:4567"},
+			wantXFF:    "2001:db8::1, 10.0.0.2, 10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "IPv6",
+			proxies:    prefixes("fd00::/8"),
+			remoteAddr: "[fd00::1]:1234",
+			xff:        []string{"2001:db8::2, 2001:db8::1, fd00::2"},
+			wantXFF:    "2001:db8::1, fd00::2, fd00::1",
+			trusted:    true,
+		},
+		{
+			name:       "link-local peer with a zone",
+			proxies:    prefixes("fe80::/10"),
+			remoteAddr: "[fe80::1%eth0]:1234",
+			xff:        []string{"2001:db8::1"},
+			wantXFF:    "2001:db8::1, fe80::1%eth0",
+			trusted:    true,
+		},
+		{
+			name:       "IPv4-mapped peer",
+			proxies:    prefixes("10.0.0.0/8"),
+			remoteAddr: "[::ffff:10.0.0.1]:1234",
+			xff:        []string{"192.0.2.1"},
+			wantXFF:    "192.0.2.1, ::ffff:10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "IPv4-mapped prefix",
+			proxies:    []netip.Prefix{netip.PrefixFrom(netip.MustParseAddr("::ffff:10.0.0.0"), 104)},
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"192.0.2.1"},
+			wantXFF:    "192.0.2.1, 10.0.0.1",
+			trusted:    true,
+		},
+		{
+			name:       "IPv6 prefix does not include IPv4",
+			proxies:    prefixes("::/0"),
+			remoteAddr: "10.0.0.1:1234",
+			xff:        []string{"192.0.2.1"},
+			wantXFF:    "10.0.0.1",
+		},
+		{
+			name:       "peer without an address",
+			proxies:    prefixes("0.0.0.0/0", "::/0"),
+			remoteAddr: "@",
+			xff:        []string{"192.0.2.1"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+host, nil)
+			if err != nil {
+				t.Fatalf("http.NewRequestWithContext() failed with %v; want success", err)
+			}
+			request.RemoteAddr = tt.remoteAddr
+			for _, v := range tt.xff {
+				request.Header.Add("X-Forwarded-For", v)
+			}
+			request.Header.Set("X-Forwarded-Host", "forwarded.example.com")
+
+			mux := runtime.NewServeMux(runtime.WithTrustedProxies(tt.proxies...))
+			annotated, err := runtime.AnnotateContext(context.Background(), mux, request, "/example.Example/Example")
+			if err != nil {
+				t.Fatalf("runtime.AnnotateContext() failed with %v; want success", err)
+			}
+			md, _ := metadata.FromOutgoingContext(annotated)
+
+			var wantXFF []string
+			if tt.wantXFF != "" {
+				wantXFF = []string{tt.wantXFF}
+			}
+			if got := md["x-forwarded-for"]; !reflect.DeepEqual(got, wantXFF) {
+				t.Errorf(`md["x-forwarded-for"] = %q; want %q`, got, wantXFF)
+			}
+			wantHost := host
+			if tt.trusted {
+				wantHost = "forwarded.example.com"
+			}
+			if got, want := md["x-forwarded-host"], []string{wantHost}; !reflect.DeepEqual(got, want) {
+				t.Errorf(`md["x-forwarded-host"] = %q; want %q`, got, want)
+			}
+		})
+	}
+}
+
+func TestWithTrustedProxies_Repeated(t *testing.T) {
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com", nil)
+	if err != nil {
+		t.Fatalf("http.NewRequestWithContext() failed with %v; want success", err)
+	}
+	request.RemoteAddr = "10.0.0.1:1234"
+	request.Header.Set("X-Forwarded-For", "198.51.100.1, 192.0.2.1, 172.16.0.1")
+
+	mux := runtime.NewServeMux(
+		runtime.WithTrustedProxies(netip.MustParsePrefix("10.0.0.0/8")),
+		runtime.WithTrustedProxies(netip.MustParsePrefix("172.16.0.0/12")),
+		runtime.WithTrustedProxies(),
+	)
+	annotated, err := runtime.AnnotateIncomingContext(context.Background(), mux, request, "/example.Example/Example")
+	if err != nil {
+		t.Fatalf("runtime.AnnotateIncomingContext() failed with %v; want success", err)
+	}
+	md, _ := metadata.FromIncomingContext(annotated)
+	if got, want := md["x-forwarded-for"], []string{"192.0.2.1, 172.16.0.1, 10.0.0.1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf(`md["x-forwarded-for"] = %q; want %q`, got, want)
+	}
+}
+
+func TestWithTrustedProxies_InvalidPrefix(t *testing.T) {
+	for _, p := range []netip.Prefix{
+		{},
+		netip.PrefixFrom(netip.MustParseAddr("10.0.0.1"), 33),
+		netip.PrefixFrom(netip.MustParseAddr("::ffff:10.0.0.0"), 95),
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("runtime.WithTrustedProxies(%v) did not panic", p)
+				}
+			}()
+			runtime.WithTrustedProxies(p)
+		}()
 	}
 }
 

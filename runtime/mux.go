@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/textproto"
 	"regexp"
 	"slices"
@@ -84,6 +85,11 @@ type ServeMux struct {
 	// defaultContextTimeout overrides DefaultContextTimeout for requests
 	// handled by this mux when set; nil keeps the global fallback.
 	defaultContextTimeout *time.Duration
+	// trustedProxies holds the addresses whose X-Forwarded-* headers are used.
+	// It is only consulted if checkTrustedProxies is set, so that an empty list
+	// trusts no one.
+	trustedProxies      []netip.Prefix
+	checkTrustedProxies bool
 }
 
 // ServeMuxOption is an option that can be given to a ServeMux on construction.
@@ -175,6 +181,55 @@ func WithDefaultContextTimeout(d time.Duration) ServeMuxOption {
 	}
 	return func(mux *ServeMux) {
 		mux.defaultContextTimeout = &d
+	}
+}
+
+// WithTrustedProxies returns a ServeMuxOption that limits which peers can set
+// the x-forwarded-for and x-forwarded-host metadata through the
+// X-Forwarded-For and X-Forwarded-Host headers of a request.
+//
+// By default these headers are used whoever sent them, so a client can choose
+// the host and every address but the last one. With this option:
+//
+//   - If the request does not come directly from an address in proxies, both
+//     headers are ignored. The metadata has the address of the peer and the
+//     Host of the request.
+//   - If it does, X-Forwarded-For is read from the end, where the closest proxy
+//     has added the address of its peer. Addresses are kept up to and including
+//     the first one that is not in proxies, which is the client. Anything before
+//     that came from the client and is dropped, and so is anything up to a value
+//     that is not an IP address. X-Forwarded-Host is used as it is, so the
+//     proxies have to set or remove it.
+//
+// The first address in x-forwarded-for is then the client, as seen by the
+// outermost trusted proxy. Without any proxies, the headers are always ignored.
+//
+// A peer without an IP address, such as one connected to a Unix domain socket,
+// is not trusted. The option does not affect other headers, and metadata from
+// WithMetadata still replaces the values. If it is given more than once, all
+// of the proxies are trusted.
+//
+// It panics if one of the prefixes is not valid. Use netip.PrefixFrom(addr,
+// addr.BitLen()) for a single address.
+func WithTrustedProxies(proxies ...netip.Prefix) ServeMuxOption {
+	trusted := make([]netip.Prefix, 0, len(proxies))
+	for _, p := range proxies {
+		if !p.IsValid() {
+			panic(fmt.Sprintf("runtime: invalid trusted proxy prefix %v", p))
+		}
+		// Addresses are unmapped before they are compared, so an IPv4-mapped
+		// IPv6 prefix would never match.
+		if addr := p.Addr(); addr.Is4In6() {
+			if p.Bits() < 96 {
+				panic(fmt.Sprintf("runtime: invalid trusted proxy prefix %v; an IPv4-mapped prefix needs at least 96 bits", p))
+			}
+			p = netip.PrefixFrom(addr.Unmap(), p.Bits()-96)
+		}
+		trusted = append(trusted, p)
+	}
+	return func(mux *ServeMux) {
+		mux.trustedProxies = append(mux.trustedProxies, trusted...)
+		mux.checkTrustedProxies = true
 	}
 }
 
