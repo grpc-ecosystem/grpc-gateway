@@ -348,6 +348,10 @@ File-level options of the merged output (such as `info`, `host` or `tags`) are t
 an `openapiv2_swagger` option, either as an annotation or in the `openapi_configuration` file. File-level options set
 on any other input file are ignored.
 
+If two of the inputs have a service and a method with the same names, such as `UserService` in the packages `user.v1`
+and `user.v2`, the `operationId` of these methods starts with the part of the package that differs: `v1UserService_Get`
+and `v2UserService_Get` instead of `UserService_Get`.
+
 ### Enums as integers
 
 To generate enums as integers instead of strings, use `enums_as_ints`.
