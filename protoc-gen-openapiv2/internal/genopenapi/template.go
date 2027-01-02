@@ -1792,8 +1792,9 @@ func expandPathPatterns(pathParts []string, pathParams []descriptor.Parameter, r
 			newParam := descriptor.Parameter{
 				Target: &descriptor.Field{
 					FieldDescriptorProto: &descriptorpb.FieldDescriptorProto{
-						Name: proto.String(paramName),
-						Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+						Name:     proto.String(paramName),
+						JsonName: proto.String(paramName),
+						Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
 					},
 					Message:           pathParam.Target.Message,
 					FieldMessage:      pathParam.Target.FieldMessage,

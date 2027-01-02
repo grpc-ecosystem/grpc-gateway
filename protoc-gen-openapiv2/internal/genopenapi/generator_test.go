@@ -4637,3 +4637,94 @@ func TestGenerateNestedBodyFieldQueryParameters(t *testing.T) {
 		})
 	}
 }
+
+// The path parameters that expand_slashed_path_patterns adds have no field in
+// the proto file. With use_proto3_field_semantics they must work all the same.
+func TestGenerateExpandedPathWithProto3FieldSemantics(t *testing.T) {
+	t.Parallel()
+
+	const in = `
+	file_to_generate: "library.proto"
+	proto_file: {
+		name: "library.proto"
+		package: "example"
+		message_type: {
+			name: "Book"
+			field: { name: "name" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "name" }
+		}
+		service: {
+			name: "Library"
+			method: {
+				name: "GetBook"
+				input_type: ".example.Book"
+				output_type: ".example.Book"
+				options: { [google.api.http]: { get: "/v1/{name=book_shelves/*/books/*}" } }
+			}
+		}
+		options: { go_package: "github.com/example/library" }
+		source_code_info: {}
+	}`
+
+	for _, tc := range []struct {
+		name      string
+		jsonNames bool
+		want      map[string][]string
+	}{
+		{
+			name:      "JSON names",
+			jsonNames: true,
+			want: map[string][]string{
+				"/v1/book_shelves/{bookShelve}/books/{book}": {"path:bookShelve", "path:book"},
+			},
+		},
+		{
+			name:      "proto names",
+			jsonNames: false,
+			want: map[string][]string{
+				"/v1/book_shelves/{book_shelve}/books/{book}": {"path:book_shelve", "path:book"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var req pluginpb.CodeGeneratorRequest
+			if err := prototext.Unmarshal([]byte(in), &req); err != nil {
+				t.Fatalf("failed to unmarshal input: %s", err)
+			}
+			reg := descriptor.NewRegistry()
+			reg.SetUseJSONNamesForFields(tc.jsonNames)
+			reg.SetExpandSlashedPathPatterns(true)
+			reg.SetUseProto3FieldSemantics(true)
+			if err := reg.Load(&req); err != nil {
+				t.Fatalf("failed to load request: %s", err)
+			}
+			file, err := reg.LookupFile("library.proto")
+			if err != nil {
+				t.Fatalf("failed to lookup file: %s", err)
+			}
+			resp, err := genopenapi.New(reg, genopenapi.FormatJSON).Generate([]*descriptor.File{file})
+			if err != nil {
+				t.Fatalf("failed to generate: %s", err)
+			}
+
+			var doc struct {
+				Paths map[string]map[string]struct {
+					Parameters []struct{ Name, In string }
+				}
+			}
+			if err := json.Unmarshal([]byte(resp[0].GetContent()), &doc); err != nil {
+				t.Fatalf("failed to parse output: %s", err)
+			}
+			got := map[string][]string{}
+			for path, item := range doc.Paths {
+				for _, p := range item["get"].Parameters {
+					got[path] = append(got[path], p.In+":"+p.Name)
+				}
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("parameters mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
