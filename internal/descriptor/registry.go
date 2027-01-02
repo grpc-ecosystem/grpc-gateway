@@ -150,7 +150,7 @@ type Registry struct {
 	// strictDeepWildcard, if true, makes generated patterns reject a deep wildcard ("**") that matches zero segments after a preceding segment.
 	strictDeepWildcard bool
 
-	// recursiveDepth sets the maximum depth of a field parameter
+	// recursiveDepth sets how many times a message that contains itself is expanded into query parameters
 	recursiveDepth int
 
 	// annotationMap is used to check for duplicate HTTP annotations
@@ -235,7 +235,7 @@ func NewRegistry() *Registry {
 		serviceOptions: make(map[string]*options.Tag),
 		fieldOptions:   make(map[string]*options.JSONSchema),
 		annotationMap:  make(map[annotationIdentifier]struct{}),
-		recursiveDepth: 1000,
+		recursiveDepth: 1,
 	}
 }
 
