@@ -897,7 +897,7 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 			continue
 		}
 		subPathParams := subPathParams(f.GetName(), pathParams)
-		fieldSchema, err := renderFieldAsDefinition(f, reg, customRefs, subPathParams)
+		fieldSchema, fieldRequired, err := renderFieldAsDefinition(f, reg, customRefs, subPathParams)
 		if err != nil {
 			return openapiSchemaObject{}, err
 		}
@@ -910,39 +910,17 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 			schema.Required[requiredIdx] = f.GetJsonName()
 		}
 
-		if fieldSchema.Required != nil {
-			// Only hoist required fields to parent if there are no path params inside this field.
-			if len(subPathParams) == 0 {
-				schema.Required = getUniqueFields(schema.Required, fieldSchema.Required)
-				schema.Required = append(schema.Required, fieldSchema.Required...)
-				// To avoid populating both the field schema require and message schema require, unset the field schema require.
-				// See issue #2635.
-				fieldSchema.Required = nil
-			} else {
-				// When there are path params, we need to separate field-level required from nested required.
-				// The field name itself (if required) should be in parent's required, but nested field names
-				// should stay in the nested schema's required.
-				fieldName := f.GetName()
-				if reg.GetUseJSONNamesForFields() {
-					fieldName = f.GetJsonName()
-				}
-				// Check if the field name is in the fieldSchema.Required (it would be if the field is marked REQUIRED)
-				var nestedRequired []string
-				fieldIsRequired := false
-				for _, req := range fieldSchema.Required {
-					if req == fieldName {
-						fieldIsRequired = true
-					} else {
-						nestedRequired = append(nestedRequired, req)
-					}
-				}
-				// Add the field name to parent's required if the field itself is required
-				if fieldIsRequired && find(schema.Required, fieldName) == -1 {
-					schema.Required = append(schema.Required, fieldName)
-				}
-				// Keep only the nested required fields in the field schema
-				fieldSchema.Required = nestedRequired
+		if len(subPathParams) > 0 {
+			// The names in fieldSchema.Required are those of nested fields, so they stay there.
+			if fieldName := reg.FieldName(f); fieldRequired && find(schema.Required, fieldName) == -1 {
+				schema.Required = append(schema.Required, fieldName)
 			}
+		} else if fieldSchema.Required != nil {
+			schema.Required = getUniqueFields(schema.Required, fieldSchema.Required)
+			schema.Required = append(schema.Required, fieldSchema.Required...)
+			// To avoid populating both the field schema require and message schema require, unset the field schema require.
+			// See issue #2635.
+			fieldSchema.Required = nil
 		}
 
 		if reg.GetUseAllOfForRefs() {
@@ -991,9 +969,14 @@ func renderMessageAsDefinition(msg *descriptor.Message, reg *descriptor.Registry
 	return schema, nil
 }
 
-func renderFieldAsDefinition(f *descriptor.Field, reg *descriptor.Registry, refs refMap, pathParams []descriptor.Parameter) (openapiSchemaObject, error) {
+// renderFieldAsDefinition returns the schema of f. If path parameters are bound to
+// fields inside f, its message is rendered inline without them. The Required slice
+// then only has the names of fields of that message, and the returned bool reports
+// whether f itself is required.
+func renderFieldAsDefinition(f *descriptor.Field, reg *descriptor.Registry, refs refMap, pathParams []descriptor.Parameter) (openapiSchemaObject, bool, error) {
 	if len(pathParams) == 0 {
-		return schemaOfField(f, reg, refs), nil
+		schema := schemaOfField(f, reg, refs)
+		return schema, slices.Contains(schema.Required, reg.FieldName(f)), nil
 	}
 	location := ""
 	if ix := strings.LastIndex(f.Message.FQMN(), "."); ix > 0 {
@@ -1001,11 +984,11 @@ func renderFieldAsDefinition(f *descriptor.Field, reg *descriptor.Registry, refs
 	}
 	msg, err := reg.LookupMsg(location, f.GetTypeName())
 	if err != nil {
-		return openapiSchemaObject{}, err
+		return openapiSchemaObject{}, false, err
 	}
 	schema, err := renderMessageAsDefinition(msg, reg, refs, pathParams)
 	if err != nil {
-		return openapiSchemaObject{}, err
+		return openapiSchemaObject{}, false, err
 	}
 	comments := fieldDescription(reg, f)
 	if len(comments) > 0 {
@@ -1022,11 +1005,16 @@ func renderFieldAsDefinition(f *descriptor.Field, reg *descriptor.Registry, refs
 
 	// to handle case where path param is present inside the field of descriptorpb.FieldDescriptorProto_TYPE_MESSAGE type
 	// it still needs to consider the behaviour of the field which was being done by schemaOfField() in case there are no path params
+	fieldRequired := false
 	if j, err := getFieldBehaviorOption(reg, f); err == nil {
+		nestedRequired := schema.Required
+		schema.Required = nil
 		updateSwaggerObjectFromFieldBehavior(&schema, j, reg, f)
+		fieldRequired = len(schema.Required) > 0
+		schema.Required = nestedRequired
 	}
 
-	return schema, nil
+	return schema, fieldRequired, nil
 }
 
 // transformAnyForJSON should be called when the schema object represents a google.protobuf.Any, and will replace the
@@ -2086,10 +2074,8 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 						// so OpenAPI rendering also follows the full path and uses the terminal field type.
 						bodyFieldPath := b.Body.FieldPath
 						bodyField := bodyFieldPath[len(bodyFieldPath)-1]
-						bodyFieldRequiredName := bodyField.Name
 						if reg.GetUseJSONNamesForFields() {
 							bodyFieldName = lowerCamelCase(bodyFieldPath.String(), meth.RequestType.Fields, msgs)
-							bodyFieldRequiredName = lowerCamelCase(bodyField.Name, bodyField.Target.Message.Fields, msgs)
 						} else {
 							bodyFieldName = bodyFieldPath.String()
 						}
@@ -2105,42 +2091,11 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 							schema = schemaOfFieldBase(bodyField.Target, reg, customRefs)
 						} else {
 							var err error
-							schema, err = renderFieldAsDefinition(bodyField.Target, reg, customRefs, pathParams)
+							// The body parameter itself is always required, and its schema only lists
+							// the required fields of the body message.
+							schema, _, err = renderFieldAsDefinition(bodyField.Target, reg, customRefs, pathParams)
 							if err != nil {
 								return err
-							}
-							// renderFieldAsDefinition may add the body field name to the schema's required array
-							// via updateSwaggerObjectFromFieldBehavior. However, for body parameters, the schema
-							// represents the field's type, not the containing message. The body field name should
-							// only be in the schema's required array if it's actually a property of the schema.
-							// Remove the body field name from required if it's not a property to avoid invalid entries.
-							if schema.Required != nil && schema.Properties != nil {
-								// Build a set of property names
-								propertyNames := make(map[string]bool)
-								for _, prop := range *schema.Properties {
-									propertyNames[prop.Key] = true
-								}
-								// Filter required array: keep field names that are either:
-								// 1. Not the body field name, OR
-								// 2. The body field name AND it's actually a property
-								filteredRequired := make([]string, 0, len(schema.Required))
-								seenBodyFieldName := false
-								for _, req := range schema.Required {
-									if req == bodyFieldRequiredName {
-										if propertyNames[req] {
-											// It's a property, keep it (but only once)
-											if !seenBodyFieldName {
-												filteredRequired = append(filteredRequired, req)
-												seenBodyFieldName = true
-											}
-										}
-										// else: It's not a property, skip it
-									} else {
-										// Not the body field name, keep it
-										filteredRequired = append(filteredRequired, req)
-									}
-								}
-								schema.Required = filteredRequired
 							}
 						}
 						if schema.Title != "" {
